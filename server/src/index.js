@@ -53,7 +53,7 @@ io.on('connection', (socket) => {
   loaded.forEach((m) => m.onSocket && m.onSocket(io, socket));
   socket.on('disconnect', () => realtime.userDisconnected(socket));
 });
-loaded.forEach((m) => m.init && m.init());
+loaded.forEach((m) => m.init && m.init(app));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, _req, res, _next) => {
