@@ -1,0 +1,19 @@
+{
+  "auth": true,
+  "donors": true,
+  "requests": true,
+  "search": true,
+  "maps": true,
+  "notifications": true,
+  "chat": true,
+  "community": true,
+  "ratings": true,
+  "awareness": true,
+  "emergencyChain": true,
+  "matching": true,
+  "duplicateDetection": true,
+  "squads": true,
+  "aiAssistant": true,
+  "admin": true,
+  "reports": true
+}
