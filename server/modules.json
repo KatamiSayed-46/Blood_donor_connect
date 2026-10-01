@@ -15,5 +15,6 @@
   "squads": true,
   "aiAssistant": true,
   "admin": true,
-  "reports": true
+  "reports": true,
+  "uploads": true
 }

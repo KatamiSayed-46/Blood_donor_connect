@@ -29,6 +29,7 @@ io.use((socket, next) => {
 
 const flags = loadFlags();
 
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 app.get('/api/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 app.get('/api/config/modules', (_req, res) => res.json(flags));
 
