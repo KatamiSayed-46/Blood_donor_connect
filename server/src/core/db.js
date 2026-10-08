@@ -10,6 +10,12 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   dateStrings: true,
+  decimalNumbers: true,
+  timezone: '+00:00',
+  charset: 'utf8mb4',
 });
+
+// All timestamps are stored and returned in UTC; clients convert to local time.
+pool.on('connection', (conn) => conn.query("SET time_zone = '+00:00'"));
 
 module.exports = pool;

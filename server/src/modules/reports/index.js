@@ -18,13 +18,34 @@ router.use((req, res, next) => {
 });
 
 const REPORTS = {
-  'requests-by-blood-group': { title: 'Blood Requests by Blood Group', sql: 'SELECT blood_group AS "Blood group", COUNT(*) AS "Requests" FROM blood_requests GROUP BY blood_group ORDER BY 2 DESC' },
-  'requests-by-district': { title: 'Requests by District', sql: 'SELECT district AS "District", COUNT(*) AS "Requests" FROM blood_requests GROUP BY district ORDER BY 2 DESC' },
-  'donations-by-month': { title: 'Donations by Month', sql: "SELECT DATE_FORMAT(donated_on,'%Y-%m') AS \"Month\", COUNT(*) AS \"Donations\" FROM donation_history GROUP BY 1 ORDER BY 1" },
-  'request-status': { title: 'Request Outcomes', sql: 'SELECT status AS "Status", COUNT(*) AS "Requests" FROM blood_requests GROUP BY status ORDER BY 2 DESC' },
-  'donors': { title: 'Donor Report', sql: 'SELECT u.name AS "Name", d.blood_group AS "Group", d.district AS "District", IF(d.is_available,"Yes","No") AS "Available", COALESCE(d.last_donation_date,"-") AS "Last donation" FROM donor_profiles d JOIN users u ON u.user_id=d.user_id ORDER BY u.name' },
-  'users': { title: 'User Report', sql: 'SELECT name AS "Name", username AS "Username", email AS "Email", IF(email_verified,"Yes","No") AS "Email verified", DATE(created_at) AS "Joined" FROM users ORDER BY user_id' },
-  'response-time': { title: 'Average Donor Response Time', sql: 'SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, notified_at, responded_at)),1) AS "Average minutes", COUNT(*) AS "Responses" FROM request_matches WHERE responded_at IS NOT NULL' },
+  'requests-by-blood-group': {
+    title: 'Blood Requests by Blood Group',
+    sql: 'SELECT blood_group AS "Blood group", COUNT(*) AS "Requests" FROM blood_requests GROUP BY blood_group ORDER BY 2 DESC',
+  },
+  'requests-by-district': {
+    title: 'Requests by District',
+    sql: 'SELECT district AS "District", COUNT(*) AS "Requests" FROM blood_requests GROUP BY district ORDER BY 2 DESC',
+  },
+  'donations-by-month': {
+    title: 'Donations by Month',
+    sql: 'SELECT DATE_FORMAT(donated_on,\'%Y-%m\') AS "Month", COUNT(*) AS "Donations" FROM donation_history GROUP BY 1 ORDER BY 1',
+  },
+  'request-status': {
+    title: 'Request Outcomes',
+    sql: 'SELECT status AS "Status", COUNT(*) AS "Requests" FROM blood_requests GROUP BY status ORDER BY 2 DESC',
+  },
+  donors: {
+    title: 'Donor Report',
+    sql: 'SELECT u.name AS "Name", d.blood_group AS "Group", d.district AS "District", IF(d.is_available,"Yes","No") AS "Available", COALESCE(d.last_donation_date,"-") AS "Last donation" FROM donor_profiles d JOIN users u ON u.user_id=d.user_id ORDER BY u.name',
+  },
+  users: {
+    title: 'User Report',
+    sql: 'SELECT name AS "Name", username AS "Username", email AS "Email", IF(email_verified,"Yes","No") AS "Email verified", DATE(created_at) AS "Joined" FROM users ORDER BY user_id',
+  },
+  'response-time': {
+    title: 'Average Donor Response Time',
+    sql: 'SELECT ROUND(AVG(TIMESTAMPDIFF(MINUTE, notified_at, responded_at)),1) AS "Average minutes", COUNT(*) AS "Responses" FROM request_matches WHERE responded_at IS NOT NULL',
+  },
 };
 
 router.get('/', (_req, res) => res.json(Object.entries(REPORTS).map(([key, r]) => ({ key, title: r.title }))));
@@ -53,7 +74,10 @@ router.get('/:key/pdf', async (req, res) => {
     const y = doc.y;
     if (y > doc.page.height - 70) doc.addPage();
     const yy = doc.y;
-    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor('#000');
+    doc
+      .font(bold ? 'Helvetica-Bold' : 'Helvetica')
+      .fontSize(10)
+      .fillColor('#000');
     vals.forEach((v, i) => doc.text(String(v ?? ''), 40 + i * w, yy, { width: w - 6 }));
     doc.y = yy + 16;
   };

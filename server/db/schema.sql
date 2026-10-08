@@ -218,7 +218,9 @@ CREATE TABLE IF NOT EXISTS awareness_content (
   content_id INT AUTO_INCREMENT PRIMARY KEY,
   kind ENUM('video','article','faq') NOT NULL,
   title VARCHAR(150) NOT NULL,
+  title_bn VARCHAR(200) NULL,
   body TEXT NULL,
+  body_bn TEXT NULL,
   youtube_id VARCHAR(20) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

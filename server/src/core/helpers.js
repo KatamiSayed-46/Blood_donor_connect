@@ -66,4 +66,40 @@ async function reliability(donorId) {
   };
 }
 
-module.exports = { GROUPS, CAN_DONATE_TO, donorGroupsFor, RARE, haversineKm, distanceSql, reliability };
+// DB timestamps are UTC strings without a zone ("2026-10-01 11:53:52"); parse them as UTC.
+function parseUtc(value) {
+  if (value instanceof Date) return value;
+  const s = String(value || '')
+    .trim()
+    .replace(' ', 'T');
+  const d = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : `${s}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// "1 h 25 min" style remaining time, used in notification text
+function timeLeftText(value) {
+  const d = parseUtc(value);
+  if (!d) return '';
+  const mins = Math.max(0, Math.round((d.getTime() - Date.now()) / 60000));
+  const h = Math.floor(mins / 60);
+  return h ? `${h} h ${mins % 60} min` : `${mins} min`;
+}
+
+// Hour of day in the app's local time zone (donor activity hours are local)
+function localHour(date = new Date()) {
+  const tz = process.env.APP_TZ || 'Asia/Dhaka';
+  return Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(date)) % 24;
+}
+
+module.exports = {
+  parseUtc,
+  timeLeftText,
+  localHour,
+  GROUPS,
+  CAN_DONATE_TO,
+  donorGroupsFor,
+  RARE,
+  haversineKm,
+  distanceSql,
+  reliability,
+};

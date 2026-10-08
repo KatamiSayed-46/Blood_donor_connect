@@ -7,7 +7,10 @@ const router = express.Router();
 router.get('/', requireAuth, async (req, res) => {
   const { page, limit, offset } = paging(req);
   const [[{ total }]] = await db.query('SELECT COUNT(*) total FROM notifications WHERE user_id=?', [req.user.id]);
-  const [rows] = await db.query('SELECT * FROM notifications WHERE user_id=? ORDER BY notification_id DESC LIMIT ? OFFSET ?', [req.user.id, limit, offset]);
+  const [rows] = await db.query(
+    'SELECT * FROM notifications WHERE user_id=? ORDER BY notification_id DESC LIMIT ? OFFSET ?',
+    [req.user.id, limit, offset]
+  );
   res.json({ page, limit, total, pages: Math.ceil(total / limit), data: rows });
 });
 
@@ -22,7 +25,10 @@ router.post('/read-all', requireAuth, async (req, res) => {
 });
 
 router.post('/:id/read', requireAuth, async (req, res) => {
-  await db.query('UPDATE notifications SET is_read=1 WHERE notification_id=? AND user_id=?', [req.params.id, req.user.id]);
+  await db.query('UPDATE notifications SET is_read=1 WHERE notification_id=? AND user_id=?', [
+    req.params.id,
+    req.user.id,
+  ]);
   res.json({ ok: true });
 });
 

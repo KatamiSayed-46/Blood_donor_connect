@@ -1,61 +1,71 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 /// Backend URL. With a USB phone run `adb reverse tcp:4000 tcp:4000` and keep the default,
-/// or build with --dart-define=API_BASE=https://your-server.onrender.com
+/// or build with --dart-define=API_BASE=https://your-server.example.com
 const apiBase = String.fromEnvironment('API_BASE', defaultValue: 'http://localhost:4000');
 
 class ApiError implements Exception {
   final String message;
   final int? status;
-  ApiError(this.message, [this.status]);
+  final bool network;
+
+  const ApiError(this.message, {this.status, this.network = false});
+
   @override
   String toString() => message;
 }
 
 class Api {
-  static final Api instance = Api._();
+  static final instance = Api._();
   Api._();
+
+  static const _timeout = Duration(seconds: 20);
+  final _client = http.Client();
 
   String? token;
   void Function()? onUnauthorized;
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      };
-
-  Uri _uri(String path, [Map<String, dynamic>? query]) {
-    final q = query?.map((k, v) => MapEntry(k, '$v'))
-      ?..removeWhere((k, v) => v == 'null' || v.isEmpty);
-    return Uri.parse('$apiBase/api$path').replace(queryParameters: (q == null || q.isEmpty) ? null : q);
+  Uri uri(String path, [Map<String, Object?>? query]) {
+    final q = <String, String>{};
+    query?.forEach((k, v) {
+      if (v != null && '$v'.isNotEmpty) q[k] = '$v';
+    });
+    return Uri.parse('$apiBase/api$path').replace(queryParameters: q.isEmpty ? null : q);
   }
 
-  dynamic _handle(http.Response r) {
-    dynamic body;
-    try {
-      body = r.body.isEmpty ? null : jsonDecode(r.body);
-    } catch (_) {}
-    if (r.statusCode >= 200 && r.statusCode < 300) return body;
-    if (r.statusCode == 401 && token != null) onUnauthorized?.call();
-    throw ApiError((body is Map ? body['error'] : null) ?? 'Request failed (${r.statusCode})', r.statusCode);
-  }
+  Future<dynamic> get(String path, {Map<String, Object?>? query}) => _send('GET', path, query: query);
 
-  Future<dynamic> _send(Future<http.Response> Function() f) async {
+  Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body: body ?? const {});
+
+  Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body: body ?? const {});
+
+  Future<dynamic> delete(String path) => _send('DELETE', path);
+
+  Future<dynamic> _send(String method, String path, {Map<String, Object?>? query, Object? body}) async {
+    final req = http.Request(method, uri(path, query))
+      ..headers['Accept'] = 'application/json'
+      ..headers['Content-Type'] = 'application/json; charset=utf-8';
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+    if (body != null) req.bodyBytes = utf8.encode(jsonEncode(body));
+
+    final http.Response res;
     try {
-      return _handle(await f().timeout(const Duration(seconds: 20)));
-    } on ApiError {
-      rethrow;
+      res = await http.Response.fromStream(await _client.send(req).timeout(_timeout)).timeout(_timeout);
     } catch (_) {
-      throw ApiError('Cannot reach the server. Check your connection.');
+      throw const ApiError('network', network: true);
     }
-  }
 
-  Future<dynamic> get(String path, {Map<String, dynamic>? query}) =>
-      _send(() => http.get(_uri(path, query), headers: _headers));
-  Future<dynamic> post(String path, [Object? body]) =>
-      _send(() => http.post(_uri(path), headers: _headers, body: jsonEncode(body ?? {})));
-  Future<dynamic> put(String path, [Object? body]) =>
-      _send(() => http.put(_uri(path), headers: _headers, body: jsonEncode(body ?? {})));
-  Future<dynamic> delete(String path) => _send(() => http.delete(_uri(path), headers: _headers));
+    dynamic data;
+    if (res.bodyBytes.isNotEmpty) {
+      try {
+        data = jsonDecode(utf8.decode(res.bodyBytes));
+      } catch (_) {}
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return data;
+    if (res.statusCode == 401 && token != null) onUnauthorized?.call();
+    final message = data is Map && data['error'] is String ? data['error'] as String : 'HTTP ${res.statusCode}';
+    throw ApiError(message, status: res.statusCode);
+  }
 }

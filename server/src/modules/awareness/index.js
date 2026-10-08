@@ -10,7 +10,11 @@ router.get('/', async (req, res) => {
   const where = req.query.kind ? 'WHERE kind=?' : '';
   const params = req.query.kind ? [req.query.kind] : [];
   const [[{ total }]] = await db.query(`SELECT COUNT(*) total FROM awareness_content ${where}`, params);
-  const [rows] = await db.query(`SELECT * FROM awareness_content ${where} ORDER BY content_id LIMIT ? OFFSET ?`, [...params, limit, offset]);
+  const [rows] = await db.query(`SELECT * FROM awareness_content ${where} ORDER BY content_id LIMIT ? OFFSET ?`, [
+    ...params,
+    limit,
+    offset,
+  ]);
   res.json({ page, limit, total, pages: Math.ceil(total / limit), data: rows });
 });
 

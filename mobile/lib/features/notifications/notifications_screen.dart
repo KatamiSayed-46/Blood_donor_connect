@@ -1,64 +1,149 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api.dart';
+import '../../core/format.dart';
+import '../../core/i18n.dart';
 import '../../core/session.dart';
-import '../../core/ui.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
 import '../requests/request_screens.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
+
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   final _list = GlobalKey<PagedListState>();
-  late final Session _s = context.read<Session>();
+  late final Session _session;
+
+  static const _requestTypes = {'emergency_request', 'donor_accepted', 'request_update', 'chain'};
 
   @override
   void initState() {
     super.initState();
-    _s.socket?.on('notification', _onNew);
-  }
-
-  void _onNew(dynamic n) {
-    if (n is Map) _list.currentState?.prepend(Map.from(n));
+    _session = context.read<Session>()..listen('notification', _onNew);
   }
 
   @override
   void dispose() {
-    _s.socket?.off('notification', _onNew);
+    _session.unlisten('notification', _onNew);
     super.dispose();
   }
 
-  Color _c(String p) => p == 'critical' ? Colors.red.shade700 : p == 'urgent' ? Colors.orange.shade800 : Colors.blueGrey;
+  void _onNew(dynamic n) {
+    if (n is Map && n['channel'] == 'app') _list.currentState?.prepend(Map.from(n));
+  }
+
+  Future<void> _markAllRead() async {
+    await Api.instance.post('/notifications/read-all');
+    _session.clearUnread();
+    _list.currentState?.update((n) => n['is_read'] == 0, (n) => n['is_read'] = 1);
+  }
+
+  Future<void> _open(Map n) async {
+    if (n['is_read'] == 0) {
+      setState(() => n['is_read'] = 1);
+      Api.instance.post('/notifications/${n['notification_id']}/read').catchError((_) => null);
+    }
+    if (_requestTypes.contains(n['type']) && n['ref_id'] != null) {
+      await push(context, RequestDetailScreen(id: (n['ref_id'] as num).toInt()));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Notifications'), actions: [
-          TextButton(onPressed: () async { await Api.instance.post('/notifications/read-all'); _s.clearUnread(); _list.currentState?.reload(); }, child: const Text('Mark all read')),
-        ]),
-        body: PagedList(
-          key: _list,
-          fetch: (p) async => Map.from(await Api.instance.get('/notifications', query: {'page': p})),
-          empty: 'No notifications',
-          itemBuilder: (c, n) {
-            final unread = n['is_read'] == 0;
-            final isReq = ['emergency_request', 'donor_accepted', 'request_update', 'chain'].contains(n['type']) && n['ref_id'] != null;
-            return Card(
-              color: unread ? _c(n['priority']).withOpacity(.06) : null,
-              child: ListTile(
-                leading: Icon(n['priority'] == 'critical' ? Icons.emergency : n['type'] == 'message' ? Icons.chat_bubble_outline : Icons.notifications_active_outlined, color: _c(n['priority'])),
-                title: Text(n['title'], style: TextStyle(fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
-                subtitle: Text('${n['body'] ?? ''}'),
-                onTap: () async {
-                  Api.instance.post('/notifications/${n['notification_id']}/read');
-                  setState(() => n['is_read'] = 1);
-                  if (isReq) Navigator.push(context, MaterialPageRoute(builder: (_) => RequestDetailScreen(id: n['ref_id'])));
-                },
-              ),
-            );
-          },
-        ),
-      );
+    appBar: AppBar(
+      title: Text(context.tr('nav.notifications')),
+      actions: [
+        TextButton(onPressed: () => guard(context, _markAllRead), child: Text(context.tr('notifications.markAll'))),
+        const Gap(8),
+      ],
+    ),
+    body: PagedList(
+      key: _list,
+      fetch: (page) async => Map.from(await Api.instance.get('/notifications', query: {'page': page})),
+      emptyIcon: Icons.notifications_none_rounded,
+      emptyTitle: context.tr('notifications.empty'),
+      emptyMessage: context.tr('notifications.emptyHint'),
+      spacing: 8,
+      itemBuilder: (context, n) => _NotificationTile(n, onTap: () => _open(n)),
+    ),
+  );
+}
+
+class _NotificationTile extends StatelessWidget {
+  final Map n;
+  final VoidCallback onTap;
+
+  const _NotificationTile(this.n, {required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final unread = n['is_read'] == 0;
+    final color = switch (n['priority']) {
+      'critical' => p.danger,
+      'urgent' => p.warning,
+      _ => n['type'] == 'message' ? p.info : p.muted,
+    };
+    final icon = switch (n['type']) {
+      'message' => Icons.chat_bubble_outline_rounded,
+      'donor_accepted' => Icons.favorite_border_rounded,
+      'emergency_request' => Icons.emergency_outlined,
+      'chain' => Icons.bolt_rounded,
+      _ => Icons.notifications_none_rounded,
+    };
+    final body = '${n['body'] ?? ''}';
+    return SurfaceCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(14),
+      color: unread ? context.colors.primary.withValues(alpha: .04) : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: color.withValues(alpha: .12), shape: BoxShape.circle),
+            child: Icon(icon, size: 20, color: color),
+          ),
+          const Gap(12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${n['title']}',
+                        style: TextStyle(fontWeight: unread ? FontWeight.w700 : FontWeight.w500),
+                      ),
+                    ),
+                    const Gap(8),
+                    Text(timeAgo(context, n['created_at']), style: context.text.bodySmall?.copyWith(color: p.muted)),
+                  ],
+                ),
+                if (body.isNotEmpty) ...[
+                  const Gap(3),
+                  Text(body, style: context.text.bodySmall?.copyWith(color: p.muted, height: 1.4)),
+                ],
+              ],
+            ),
+          ),
+          if (unread) ...[
+            const Gap(8),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: CircleAvatar(radius: 4, backgroundColor: context.colors.primary),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

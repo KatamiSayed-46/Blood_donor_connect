@@ -40,7 +40,9 @@ async function checkOtp(userId, channel, code) {
 
 // Real-time username availability (requirement 4)
 router.get('/username-available', async (req, res) => {
-  const u = String(req.query.username || '').trim().toLowerCase();
+  const u = String(req.query.username || '')
+    .trim()
+    .toLowerCase();
   if (!/^[a-z0-9_]{3,20}$/.test(u))
     return res.json({ available: false, reason: '3-20 chars: letters, numbers, underscore' });
   const [rows] = await db.query('SELECT 1 FROM users WHERE username=?', [u]);
@@ -62,10 +64,13 @@ router.post('/register', async (req, res) => {
   if (dup.length) return res.status(409).json({ error: 'Username, email or phone already registered' });
 
   const hash = await bcrypt.hash(password, 10);
-  const [r] = await db.query(
-    'INSERT INTO users (name,username,email,phone,password_hash) VALUES (?,?,?,?,?)',
-    [name.trim(), uname, email.trim().toLowerCase(), phone.trim(), hash]
-  );
+  const [r] = await db.query('INSERT INTO users (name,username,email,phone,password_hash) VALUES (?,?,?,?,?)', [
+    name.trim(),
+    uname,
+    email.trim().toLowerCase(),
+    phone.trim(),
+    hash,
+  ]);
   const emailCode = await issueOtp(r.insertId, 'email');
   const phoneCode = await issueOtp(r.insertId, 'phone');
   const [[user]] = await db.query('SELECT * FROM users WHERE user_id=?', [r.insertId]);
@@ -80,7 +85,11 @@ router.post('/login', async (req, res) => {
   const { identifier, password } = req.body;
   if (!identifier || !password) return res.status(400).json({ error: 'Missing credentials' });
   const id = identifier.trim().toLowerCase();
-  const [rows] = await db.query('SELECT * FROM users WHERE username=? OR email=? OR phone=?', [id, id, identifier.trim()]);
+  const [rows] = await db.query('SELECT * FROM users WHERE username=? OR email=? OR phone=?', [
+    id,
+    id,
+    identifier.trim(),
+  ]);
   const user = rows[0];
   if (!user || !(await bcrypt.compare(password, user.password_hash)))
     return res.status(401).json({ error: 'Invalid username or password' });
@@ -124,7 +133,9 @@ router.post('/verify', requireAuth, async (req, res) => {
 });
 
 router.post('/forgot-password', async (req, res) => {
-  const id = String(req.body.identifier || '').trim().toLowerCase();
+  const id = String(req.body.identifier || '')
+    .trim()
+    .toLowerCase();
   const [rows] = await db.query('SELECT user_id FROM users WHERE email=? OR username=?', [id, id]);
   // Same response whether or not the account exists
   let code;
@@ -134,11 +145,16 @@ router.post('/forgot-password', async (req, res) => {
 
 router.post('/reset-password', async (req, res) => {
   const { identifier, code, newPassword } = req.body;
-  const id = String(identifier || '').trim().toLowerCase();
+  const id = String(identifier || '')
+    .trim()
+    .toLowerCase();
   const [rows] = await db.query('SELECT user_id FROM users WHERE email=? OR username=?', [id, id]);
   if (!rows.length || !newPassword || newPassword.length < 6 || !(await checkOtp(rows[0].user_id, 'reset', code)))
     return res.status(400).json({ error: 'Invalid code or password' });
-  await db.query('UPDATE users SET password_hash=? WHERE user_id=?', [await bcrypt.hash(newPassword, 10), rows[0].user_id]);
+  await db.query('UPDATE users SET password_hash=? WHERE user_id=?', [
+    await bcrypt.hash(newPassword, 10),
+    rows[0].user_id,
+  ]);
   res.json({ ok: true });
 });
 

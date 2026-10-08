@@ -58,6 +58,8 @@ loaded.forEach((m) => m.init && m.init(app));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, _req, res, _next) => {
+  // Malformed JSON / oversized bodies come from body-parser with a 4xx status
+  if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Invalid request' });
   console.error(err);
   res.status(500).json({ error: 'Server error' });
 });

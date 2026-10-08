@@ -1,70 +1,105 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/api.dart';
+import '../../core/i18n.dart';
 import '../../core/session.dart';
-import '../../core/ui.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
+
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _id = TextEditingController(), _pw = TextEditingController();
-  bool _busy = false, _hide = true;
+  final _id = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _id.dispose();
+    _password.dispose();
+    super.dispose();
+  }
 
   Future<void> _login() async {
-    setState(() => _busy = true);
-    try {
-      final res = await Api.instance.post('/auth/login', {'identifier': _id.text, 'password': _pw.text});
-      if (mounted) await context.read<Session>().loginWith(res);
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+    if (_id.text.trim().isEmpty || _password.text.isEmpty) {
+      toast(context, context.tr('auth.fillBoth'), error: true);
+      return;
     }
-    if (mounted) setState(() => _busy = false);
+    FocusScope.of(context).unfocus();
+    final session = context.read<Session>();
+    final res = await Api.instance.post('/auth/login', {'identifier': _id.text.trim(), 'password': _password.text});
+    TextInput.finishAutofillContext();
+    await session.loginWith(res as Map);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(actions: const [LanguageToggle(), Gap(8)]),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Icon(Icons.bloodtype, size: 72, color: brand),
-                const SizedBox(height: 8),
-                const Text('Blood Donor Connect', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-                Text('Connecting donors with those in need', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600)),
-                const SizedBox(height: 32),
-                TextField(controller: _id, decoration: const InputDecoration(labelText: 'Username, email or phone', prefixIcon: Icon(Icons.person_outline))),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _pw,
-                  obscureText: _hide,
-                  onSubmitted: (_) => _login(),
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => _hide = !_hide)),
-                  ),
+              child: AutofillGroup(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 56)),
+                    const Gap(24),
+                    Text(context.tr('auth.welcome'), style: context.text.headlineMedium),
+                    const Gap(6),
+                    Text(
+                      context.tr('auth.tagline'),
+                      style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
+                    ),
+                    const Gap(32),
+                    TextField(
+                      controller: _id,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: InputDecoration(
+                        labelText: context.tr('auth.identifier'),
+                        prefixIcon: const Icon(Icons.person_outline_rounded),
+                      ),
+                    ),
+                    const Gap(12),
+                    PasswordField(
+                      controller: _password,
+                      label: context.tr('auth.password'),
+                      autofillHints: const [AutofillHints.password],
+                      onSubmitted: (_) => guard(context, _login),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => push(context, const ForgotScreen()),
+                        child: Text(context.tr('auth.forgot')),
+                      ),
+                    ),
+                    const Gap(4),
+                    AsyncButton(label: context.tr('auth.login'), onPressed: _login),
+                    const Gap(12),
+                    OutlinedButton(
+                      onPressed: () => push(context, const RegisterScreen()),
+                      child: Text(context.tr('auth.createAccount')),
+                    ),
+                    const Gap(28),
+                    Text(
+                      context.tr('auth.demoHint'),
+                      textAlign: TextAlign.center,
+                      style: context.text.bodySmall?.copyWith(color: context.palette.muted),
+                    ),
+                  ],
                 ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotScreen())), child: const Text('Forgot password?')),
-                ),
-                FilledButton(onPressed: _busy ? null : _login, child: _busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Log in')),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RegisterScreen())),
-                  child: const Text('Create account'),
-                ),
-              ]),
+              ),
             ),
           ),
         ),
@@ -73,243 +108,439 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
+enum _Availability { idle, checking, available, taken }
+
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
+
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController(), _user = TextEditingController(), _email = TextEditingController(), _phone = TextEditingController(), _pw = TextEditingController();
+  final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _email = TextEditingController();
+  final _phone = TextEditingController();
+  final _password = TextEditingController();
   Timer? _debounce;
-  bool? _available; // null = unknown / checking
-  String? _reason;
-  bool _checking = false, _busy = false;
+  _Availability _availability = _Availability.idle;
+  bool _invalidFormat = false;
 
-  void _onUsername(String v) {
+  static final _usernamePattern = RegExp(r'^[a-zA-Z0-9_]{3,20}$');
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+  static final _phonePattern = RegExp(r'^(\+?88)?01[3-9]\d{8}$');
+
+  @override
+  void dispose() {
     _debounce?.cancel();
-    setState(() {
-      _available = null;
-      _reason = null;
-    });
-    if (v.trim().length < 3) return;
-    setState(() => _checking = true);
-    _debounce = Timer(const Duration(milliseconds: 450), () async {
+    for (final c in [_name, _username, _email, _phone, _password]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Real-time username availability check against the server (debounced).
+  void _onUsernameChanged(String raw) {
+    _debounce?.cancel();
+    final value = raw.trim().toLowerCase();
+    if (value.length < 3) {
+      setState(() => _availability = _Availability.idle);
+      return;
+    }
+    setState(() => _availability = _Availability.checking);
+    _debounce = Timer(const Duration(milliseconds: 400), () async {
       try {
-        final r = await Api.instance.get('/auth/username-available', query: {'username': v.trim()});
-        if (mounted && v == _user.text) {
-          setState(() {
-            _available = r['available'];
-            _reason = r['reason'];
-            _checking = false;
-          });
-        }
+        final r = await Api.instance.get('/auth/username-available', query: {'username': value});
+        if (!mounted || _username.text.trim().toLowerCase() != value) return;
+        setState(() {
+          _availability = r['available'] == true ? _Availability.available : _Availability.taken;
+          _invalidFormat = r['reason'] != null;
+        });
       } catch (_) {
-        if (mounted) setState(() => _checking = false);
+        if (mounted) setState(() => _availability = _Availability.idle);
       }
     });
   }
 
   Future<void> _register() async {
-    if (!_form.currentState!.validate() || _available != true) return;
-    setState(() => _busy = true);
-    try {
-      final res = await Api.instance.post('/auth/register', {
-        'name': _name.text, 'username': _user.text, 'email': _email.text, 'phone': _phone.text, 'password': _pw.text,
-      });
-      if (!mounted) return;
-      final session = context.read<Session>();
-      await session.loginWith(res);
-      if (!mounted) return;
-      Navigator.of(context).popUntil((r) => r.isFirst);
-      Navigator.push(context, MaterialPageRoute(builder: (_) => VerifyScreen(devEmailCode: res['dev_email_code'], devPhoneCode: res['dev_phone_code'])));
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+    if (!_form.currentState!.validate()) return;
+    if (_availability != _Availability.available) {
+      toast(context, context.tr('auth.usernameTaken'), error: true);
+      return;
     }
-    if (mounted) setState(() => _busy = false);
+    final session = context.read<Session>();
+    final navigator = Navigator.of(context);
+    final res = Map<String, dynamic>.from(
+      await Api.instance.post('/auth/register', {
+        'name': _name.text.trim(),
+        'username': _username.text.trim(),
+        'email': _email.text.trim(),
+        'phone': _phone.text.trim(),
+        'password': _password.text,
+      }),
+    );
+    await session.loginWith(res);
+    navigator.popUntil((r) => r.isFirst);
+    navigator.push(
+      MaterialPageRoute(
+        builder: (_) => VerifyScreen(
+          devCodes: {'email': res['dev_email_code'] as String?, 'phone': res['dev_phone_code'] as String?},
+        ),
+      ),
+    );
   }
+
+  Widget? _usernameSuffix(BuildContext context) => switch (_availability) {
+    _Availability.checking => const Padding(
+      padding: EdgeInsets.all(14),
+      child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+    ),
+    _Availability.available => Icon(Icons.check_circle_rounded, color: context.palette.success),
+    _Availability.taken => Icon(Icons.cancel_rounded, color: context.palette.danger),
+    _Availability.idle => null,
+  };
 
   @override
   Widget build(BuildContext context) {
-    Widget? status;
-    if (_checking) {
-      status = const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)));
-    } else if (_available == true) {
-      status = const Icon(Icons.check_circle, color: Colors.green);
-    } else if (_available == false) {
-      status = const Icon(Icons.cancel, color: Colors.red);
-    }
+    String? required(String? v) => (v ?? '').trim().isEmpty ? context.tr('validation.required') : null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
+      appBar: AppBar(title: Text(context.tr('auth.createAccount'))),
       body: Form(
         key: _form,
-        child: ListView(padding: const EdgeInsets.all(20), children: [
-          TextFormField(controller: _name, decoration: const InputDecoration(labelText: 'Full name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: _user,
-            onChanged: _onUsername,
-            decoration: InputDecoration(
-              labelText: 'Username',
-              suffixIcon: status,
-              helperText: _available == true ? 'Username is available' : null,
-              errorText: _available == false ? (_reason ?? 'Username already taken') : null,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          children: [
+            Text(
+              context.tr('auth.registerIntro'),
+              style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
             ),
-            validator: (v) => (v ?? '').trim().length < 3 ? 'At least 3 characters' : null,
-          ),
-          const SizedBox(height: 12),
-          TextFormField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email'), validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v ?? '') ? null : 'Enter a valid email'),
-          const SizedBox(height: 12),
-          TextFormField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone (01XXXXXXXXX)'), validator: (v) => RegExp(r'^(\+?88)?01[3-9]\d{8}$').hasMatch(v ?? '') ? null : 'Enter a valid Bangladeshi number'),
-          const SizedBox(height: 12),
-          TextFormField(controller: _pw, obscureText: true, decoration: const InputDecoration(labelText: 'Password (min 6)'), validator: (v) => (v ?? '').length < 6 ? 'At least 6 characters' : null),
-          const SizedBox(height: 24),
-          FilledButton(onPressed: _busy || _available != true ? null : _register, child: const Text('Register')),
-        ]),
+            const Gap(24),
+            TextFormField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(labelText: context.tr('field.fullName')),
+              validator: required,
+            ),
+            const Gap(12),
+            TextFormField(
+              controller: _username,
+              onChanged: _onUsernameChanged,
+              textInputAction: TextInputAction.next,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: context.tr('field.username'),
+                prefixText: '@',
+                suffixIcon: _usernameSuffix(context),
+                helperText: _availability == _Availability.available ? context.tr('auth.usernameAvailable') : null,
+                helperStyle: TextStyle(color: context.palette.success),
+                errorText: _availability == _Availability.taken
+                    ? context.tr(_invalidFormat ? 'auth.usernameRules' : 'auth.usernameTaken')
+                    : null,
+              ),
+              validator: (v) => _usernamePattern.hasMatch((v ?? '').trim()) ? null : context.tr('auth.usernameRules'),
+            ),
+            const Gap(12),
+            TextFormField(
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: context.tr('field.email')),
+              validator: (v) => _emailPattern.hasMatch((v ?? '').trim()) ? null : context.tr('validation.email'),
+            ),
+            const Gap(12),
+            TextFormField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(labelText: context.tr('field.phone'), hintText: '01XXXXXXXXX'),
+              validator: (v) => _phonePattern.hasMatch((v ?? '').trim()) ? null : context.tr('validation.phone'),
+            ),
+            const Gap(12),
+            PasswordField(
+              controller: _password,
+              label: context.tr('auth.password'),
+              validator: (v) => (v ?? '').length < 6 ? context.tr('validation.password') : null,
+            ),
+            const Gap(28),
+            AsyncButton(label: context.tr('auth.register'), onPressed: _register),
+            const Gap(16),
+            Text(
+              context.tr('app.disclaimer'),
+              textAlign: TextAlign.center,
+              style: context.text.bodySmall?.copyWith(color: context.palette.muted),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Gmail-style two-step verification: email code, then phone code.
+/// Gmail-style two-step verification: email code first, then phone code.
 class VerifyScreen extends StatefulWidget {
-  final String? devEmailCode, devPhoneCode;
-  const VerifyScreen({super.key, this.devEmailCode, this.devPhoneCode});
+  final Map<String, String?> devCodes;
+  const VerifyScreen({super.key, this.devCodes = const {}});
+
   @override
   State<VerifyScreen> createState() => _VerifyScreenState();
 }
 
 class _VerifyScreenState extends State<VerifyScreen> {
   final _code = TextEditingController();
-  String? _devCode;
+  late final Map<String, String?> _devCodes = Map.of(widget.devCodes);
+  Timer? _timer;
+  int _cooldown = 0;
   bool _busy = false;
 
-  String get _channel {
-    final u = context.read<Session>().user!;
-    return u['email_verified'] != true ? 'email' : 'phone';
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _code.dispose();
+    super.dispose();
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _devCode = _channel == 'email' ? widget.devEmailCode : widget.devPhoneCode;
-  }
+  String _channel(Session s) => s.user?['email_verified'] == true ? 'phone' : 'email';
 
   Future<void> _verify() async {
-    setState(() => _busy = true);
-    final s = context.read<Session>();
+    if (_busy) return;
+    final session = context.read<Session>();
+    final code = _code.text.trim();
+    if (code.length != 6) {
+      toast(context, context.tr('verify.enterCode'), error: true);
+      return;
+    }
+    _busy = true;
     try {
-      await Api.instance.post('/auth/verify', {'channel': _channel, 'code': _code.text.trim()});
-      await s.refreshUser();
+      await Api.instance.post('/auth/verify', {'channel': _channel(session), 'code': code});
+      await session.refreshUser();
       if (!mounted) return;
       _code.clear();
-      final done = s.user!['email_verified'] == true && s.user!['phone_verified'] == true;
-      if (done) {
+      if (session.verified) {
+        toast(context, context.tr('verify.done'));
         Navigator.pop(context);
-      } else {
-        setState(() => _devCode = _channel == 'email' ? widget.devEmailCode : widget.devPhoneCode);
       }
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+    } finally {
+      _busy = false;
     }
-    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _resend() async {
-    try {
-      final r = await Api.instance.post('/auth/resend-otp', {'channel': _channel});
-      setState(() => _devCode = r['dev_code']);
-      if (mounted) toast(context, 'Code sent');
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
-    }
+    final channel = _channel(context.read<Session>());
+    final r = await Api.instance.post('/auth/resend-otp', {'channel': channel});
+    if (!mounted) return;
+    setState(() {
+      _devCodes[channel] = r['dev_code'] as String?;
+      _cooldown = 30;
+    });
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _cooldown <= 1) t.cancel();
+      if (mounted) setState(() => _cooldown--);
+    });
+    toast(context, context.tr('verify.sent'));
   }
 
   @override
   Widget build(BuildContext context) {
-    context.watch<Session>();
-    final isEmail = _channel == 'email';
-    final u = context.read<Session>().user!;
+    final session = context.watch<Session>();
+    final user = session.user ?? const {};
+    final channel = _channel(session);
+    final isEmail = channel == 'email';
+    final devCode = _devCodes[channel];
     return Scaffold(
-      appBar: AppBar(title: Text(isEmail ? 'Verify your email' : 'Verify your phone')),
-      body: ListView(padding: const EdgeInsets.all(24), children: [
-        Row(children: [
-          _step('1', 'Email', !isEmail),
-          Expanded(child: Divider(color: Colors.grey.shade400)),
-          _step('2', 'Phone', false),
-        ]),
-        const SizedBox(height: 24),
-        Text('Enter the 6-digit code sent to ${isEmail ? u['email'] : u['phone']}'),
-        const SizedBox(height: 16),
-        TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, textAlign: TextAlign.center, style: const TextStyle(fontSize: 28, letterSpacing: 8), decoration: const InputDecoration(counterText: '')),
-        if (_devCode != null)
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 8),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(10)),
-            child: Text('Demo mode: your code is $_devCode', textAlign: TextAlign.center),
+      appBar: AppBar(title: Text(context.tr('verify.title'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        children: [
+          _Steps(emailDone: user['email_verified'] == true, phoneDone: user['phone_verified'] == true),
+          const Gap(32),
+          Text(context.tr(isEmail ? 'verify.emailTitle' : 'verify.phoneTitle'), style: context.text.headlineSmall),
+          const Gap(6),
+          Text(
+            context.tr('verify.sentTo', {'target': isEmail ? user['email'] : user['phone']}),
+            style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
           ),
-        const SizedBox(height: 8),
-        FilledButton(onPressed: _busy ? null : _verify, child: const Text('Verify')),
-        TextButton(onPressed: _resend, child: const Text('Resend code')),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Skip for now')),
-      ]),
+          const Gap(24),
+          TextField(
+            controller: _code,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            textAlign: TextAlign.center,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: const TextStyle(fontSize: 28, letterSpacing: 12, fontWeight: FontWeight.w700),
+            decoration: const InputDecoration(counterText: '', hintText: '••••••'),
+            onChanged: (v) {
+              if (v.length == 6) guard(context, _verify);
+            },
+          ),
+          if (devCode != null) ...[
+            const Gap(12),
+            Notice(
+              icon: Icons.info_outline_rounded,
+              color: context.palette.warning,
+              text: context.tr('verify.demoCode', {'code': devCode}),
+            ),
+          ],
+          const Gap(20),
+          AsyncButton(label: context.tr('verify.verify'), onPressed: _verify),
+          const Gap(8),
+          TextButton(
+            onPressed: _cooldown > 0 ? null : () => guard(context, _resend),
+            child: Text(_cooldown > 0 ? context.tr('verify.resendIn', {'s': _cooldown}) : context.tr('verify.resend')),
+          ),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.tr('verify.later'))),
+        ],
+      ),
     );
   }
+}
 
-  Widget _step(String n, String label, bool done) => Column(children: [
-        CircleAvatar(radius: 14, backgroundColor: done ? Colors.green : brand, child: done ? const Icon(Icons.check, size: 16, color: Colors.white) : Text(n, style: const TextStyle(color: Colors.white))),
-        const SizedBox(height: 4),
-        Text(label, style: const TextStyle(fontSize: 12)),
-      ]);
+class _Steps extends StatelessWidget {
+  final bool emailDone, phoneDone;
+  const _Steps({required this.emailDone, required this.phoneDone});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget step(int n, String label, bool done, bool active) {
+      final p = context.palette;
+      final color = done ? p.success : (active ? context.colors.primary : p.muted);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: color.withValues(alpha: .14),
+            child: done
+                ? Icon(Icons.check_rounded, size: 16, color: color)
+                : Text(
+                    context.digits(n),
+                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  ),
+          ),
+          const Gap(8),
+          Text(
+            label,
+            style: context.text.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: active || done ? null : p.muted,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        step(1, context.tr('field.email'), emailDone, !emailDone),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Divider(color: context.palette.border),
+          ),
+        ),
+        step(2, context.tr('field.phone'), phoneDone, emailDone && !phoneDone),
+      ],
+    );
+  }
 }
 
 class ForgotScreen extends StatefulWidget {
   const ForgotScreen({super.key});
+
   @override
   State<ForgotScreen> createState() => _ForgotScreenState();
 }
 
 class _ForgotScreenState extends State<ForgotScreen> {
-  final _id = TextEditingController(), _code = TextEditingController(), _pw = TextEditingController();
+  final _id = TextEditingController();
+  final _code = TextEditingController();
+  final _password = TextEditingController();
   bool _sent = false;
-  String? _dev;
+  String? _devCode;
 
-  Future<void> _go() async {
-    try {
-      if (!_sent) {
-        final r = await Api.instance.post('/auth/forgot-password', {'identifier': _id.text});
-        setState(() {
-          _sent = true;
-          _dev = r['dev_code'];
-        });
-      } else {
-        await Api.instance.post('/auth/reset-password', {'identifier': _id.text, 'code': _code.text, 'newPassword': _pw.text});
-        if (mounted) {
-          toast(context, 'Password updated. Please log in.');
-          Navigator.pop(context);
-        }
-      }
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+  @override
+  void dispose() {
+    _id.dispose();
+    _code.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_id.text.trim().isEmpty) {
+      toast(context, context.tr('validation.required'), error: true);
+      return;
     }
+    if (!_sent) {
+      final r = await Api.instance.post('/auth/forgot-password', {'identifier': _id.text.trim()});
+      if (!mounted) return;
+      setState(() {
+        _sent = true;
+        _devCode = r['dev_code'] as String?;
+      });
+      return;
+    }
+    if (_password.text.length < 6) {
+      toast(context, context.tr('validation.password'), error: true);
+      return;
+    }
+    await Api.instance.post('/auth/reset-password', {
+      'identifier': _id.text.trim(),
+      'code': _code.text.trim(),
+      'newPassword': _password.text,
+    });
+    if (!mounted) return;
+    toast(context, context.tr('forgot.done'));
+    Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Reset password')),
-        body: ListView(padding: const EdgeInsets.all(20), children: [
-          TextField(controller: _id, decoration: const InputDecoration(labelText: 'Username or email')),
-          if (_sent) ...[
-            const SizedBox(height: 12),
-            if (_dev != null) Text('Demo mode: code is $_dev', style: const TextStyle(color: Colors.orange)),
-            TextField(controller: _code, decoration: const InputDecoration(labelText: '6-digit code')),
-            const SizedBox(height: 12),
-            TextField(controller: _pw, obscureText: true, decoration: const InputDecoration(labelText: 'New password')),
+    appBar: AppBar(title: Text(context.tr('forgot.title'))),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      children: [
+        Text(
+          context.tr(_sent ? 'forgot.enterCode' : 'forgot.intro'),
+          style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
+        ),
+        const Gap(20),
+        TextField(
+          controller: _id,
+          enabled: !_sent,
+          decoration: InputDecoration(
+            labelText: context.tr('forgot.identifier'),
+            prefixIcon: const Icon(Icons.person_outline_rounded),
+          ),
+        ),
+        if (_sent) ...[
+          if (_devCode != null) ...[
+            const Gap(12),
+            Notice(
+              icon: Icons.info_outline_rounded,
+              color: context.palette.warning,
+              text: context.tr('verify.demoCode', {'code': _devCode}),
+            ),
           ],
-          const SizedBox(height: 20),
-          FilledButton(onPressed: _go, child: Text(_sent ? 'Update password' : 'Send code')),
-        ]),
-      );
+          const Gap(12),
+          TextField(
+            controller: _code,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
+            decoration: InputDecoration(labelText: context.tr('forgot.code'), counterText: ''),
+          ),
+          const Gap(12),
+          PasswordField(controller: _password, label: context.tr('forgot.newPassword')),
+        ],
+        const Gap(24),
+        AsyncButton(label: context.tr(_sent ? 'forgot.update' : 'forgot.send'), onPressed: _submit),
+      ],
+    ),
+  );
 }

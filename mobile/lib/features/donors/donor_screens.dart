@@ -2,225 +2,596 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import '../../core/api.dart';
+import '../../core/constants.dart';
+import '../../core/format.dart';
+import '../../core/i18n.dart';
+import '../../core/location.dart';
 import '../../core/session.dart';
-import '../../core/ui.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
 import '../chat/chat_screens.dart';
 import '../ratings/rating_widget.dart';
 
 class DonorSearchScreen extends StatefulWidget {
   const DonorSearchScreen({super.key});
+
   @override
   State<DonorSearchScreen> createState() => _DonorSearchScreenState();
 }
 
 class _DonorSearchScreenState extends State<DonorSearchScreen> {
-  String? _group, _district;
+  String _group = '', _district = '';
   bool _availableOnly = true;
-  double? _maxKm;
-  Position? _pos;
-  int _v = 0;
+  Position? _position;
+  double _km = 10;
+  int _version = 0;
 
-  Future<void> _locate() async {
-    try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
-        if (mounted) toast(context, 'Location permission denied', error: true);
-        return;
-      }
-      final p = await Geolocator.getCurrentPosition();
-      setState(() {
-        _pos = p;
-        _maxKm ??= 10;
-        _v++;
-      });
-    } catch (e) {
-      if (mounted) toast(context, 'Could not get location', error: true);
+  void _apply(VoidCallback change) => setState(() {
+    change();
+    _version++;
+  });
+
+  Future<void> _pickGroup() async {
+    final v = await pickOption(
+      context,
+      title: context.tr('field.bloodGroup'),
+      selected: _group,
+      options: [('', context.tr('common.any')), for (final g in bloodGroups) (g, g)],
+    );
+    if (v != null) _apply(() => _group = v);
+  }
+
+  Future<void> _pickDistrict() async {
+    final v = await pickOption(
+      context,
+      title: context.tr('field.district'),
+      selected: _district,
+      options: [('', context.tr('common.any')), for (final d in districts) (d, context.districtLabel(d))],
+    );
+    if (v != null) _apply(() => _district = v);
+  }
+
+  Future<void> _nearMe() async {
+    if (_position == null) {
+      final pos = await currentPosition(context);
+      if (pos != null && mounted) _apply(() => _position = pos);
+      return;
     }
+    final km = await showModalBottomSheet<double>(
+      context: context,
+      builder: (_) => _DistanceSheet(initial: _km),
+    );
+    if (km != null) _apply(() => _km = km);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        child: Column(children: [
-          Row(children: [
-            Expanded(child: DropdownButtonFormField<String?>(value: _group, decoration: const InputDecoration(labelText: 'Blood group'), items: [const DropdownMenuItem(value: null, child: Text('Any')), for (final g in bloodGroups) DropdownMenuItem(value: g, child: Text(g))], onChanged: (v) => setState(() { _group = v; _v++; }))),
-            const SizedBox(width: 10),
-            Expanded(child: DropdownButtonFormField<String?>(value: _district, decoration: const InputDecoration(labelText: 'District'), items: [const DropdownMenuItem(value: null, child: Text('Any')), for (final d in districts) DropdownMenuItem(value: d, child: Text(d))], onChanged: (v) => setState(() { _district = v; _v++; }))),
-          ]),
-          Row(children: [
-            FilterChip(label: const Text('Available now'), selected: _availableOnly, onSelected: (v) => setState(() { _availableOnly = v; _v++; })),
-            const SizedBox(width: 8),
-            ActionChip(avatar: Icon(_pos == null ? Icons.my_location : Icons.near_me, size: 18), label: Text(_pos == null ? 'Near me' : 'Within ${_maxKm!.round()} km'), onPressed: _locate),
-          ]),
-          if (_pos != null) Slider(min: 1, max: 50, divisions: 49, value: _maxKm!, label: '${_maxKm!.round()} km', onChanged: (v) => setState(() => _maxKm = v), onChangeEnd: (_) => setState(() => _v++)),
-        ]),
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            children: [
+              _DropdownChip(
+                label: _group.isEmpty ? context.tr('field.bloodGroup') : _group,
+                active: _group.isNotEmpty,
+                onTap: _pickGroup,
+              ),
+              const Gap(8),
+              _DropdownChip(
+                label: _district.isEmpty ? context.tr('field.district') : context.districtLabel(_district),
+                active: _district.isNotEmpty,
+                onTap: _pickDistrict,
+              ),
+              const Gap(8),
+              FilterChip(
+                label: Text(context.tr('donor.availableNow')),
+                selected: _availableOnly,
+                onSelected: (v) => _apply(() => _availableOnly = v),
+              ),
+              const Gap(8),
+              _DropdownChip(
+                icon: Icons.near_me_outlined,
+                label: _position == null
+                    ? context.tr('donor.nearMe')
+                    : context.tr('donor.withinKm', {'km': _km.round()}),
+                active: _position != null,
+                onTap: _nearMe,
+              ),
+              if (_position != null)
+                IconButton(
+                  tooltip: context.tr('common.clear'),
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => _apply(() => _position = null),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: PagedList(
+            key: ValueKey(_version),
+            fetch: (page) async => Map.from(
+              await Api.instance.get(
+                '/search/donors',
+                query: {
+                  'page': page,
+                  'bloodGroup': _group,
+                  'district': _district,
+                  'available': _availableOnly ? 1 : null,
+                  if (_position != null) ...{'lat': _position!.latitude, 'lng': _position!.longitude, 'maxKm': _km},
+                },
+              ),
+            ),
+            itemBuilder: (_, d) => DonorTile(d),
+            emptyIcon: Icons.person_search_outlined,
+            emptyTitle: context.tr('donor.empty'),
+            emptyMessage: context.tr('donor.emptyHint'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DropdownChip extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final IconData? icon;
+
+  const _DropdownChip({required this.label, required this.active, required this.onTap, this.icon});
+
+  @override
+  Widget build(BuildContext context) => FilterChip(
+    selected: active,
+    onSelected: (_) => onTap(),
+    avatar: icon == null ? null : Icon(icon, size: 18, color: active ? context.colors.primary : context.palette.muted),
+    label: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label),
+        const Gap(2),
+        Icon(Icons.expand_more_rounded, size: 18, color: active ? context.colors.primary : context.palette.muted),
+      ],
+    ),
+  );
+}
+
+class _DistanceSheet extends StatefulWidget {
+  final double initial;
+  const _DistanceSheet({required this.initial});
+
+  @override
+  State<_DistanceSheet> createState() => _DistanceSheetState();
+}
+
+class _DistanceSheetState extends State<_DistanceSheet> {
+  late double _km = widget.initial;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(context.tr('donor.distance'), style: context.text.titleLarge),
+          const Gap(8),
+          Text(context.tr('donor.withinKm', {'km': _km.round()}), style: context.text.bodyLarge),
+          Slider(
+            min: 1,
+            max: 50,
+            divisions: 49,
+            value: _km,
+            label: context.digits(_km.round()),
+            onChanged: (v) => setState(() => _km = v),
+          ),
+          AsyncButton(label: context.tr('common.apply'), onPressed: () async => Navigator.pop(context, _km)),
+        ],
       ),
-      Expanded(
-        child: PagedList(
-          reloadKey: _v,
-          fetch: (p) async => Map.from(await Api.instance.get('/search/donors', query: {
-            'page': p, 'bloodGroup': _group, 'district': _district, 'available': _availableOnly ? 1 : null,
-            if (_pos != null) ...{'lat': _pos!.latitude, 'lng': _pos!.longitude, 'maxKm': _maxKm},
-          })),
-          itemBuilder: (c, d) => Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              leading: BloodBadge(d['blood_group']),
-              title: Text(d['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('${d['district']}${d['area'] != null ? ', ${d['area']}' : ''}${d['distance_km'] != null ? ' • ${d['distance_km']} km' : ''}${d['rating'] != null ? ' • ⭐ ${d['rating']}' : ''}'),
-              trailing: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: (d['is_available'] == 1 ? Colors.green : Colors.grey).withOpacity(.15), borderRadius: BorderRadius.circular(12)), child: Text(d['is_available'] == 1 ? 'Available' : 'Unavailable', style: TextStyle(fontSize: 11, color: d['is_available'] == 1 ? Colors.green.shade800 : Colors.grey.shade700))),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DonorDetailScreen(donorId: d['donor_id']))),
+    ),
+  );
+}
+
+class DonorTile extends StatelessWidget {
+  final Map d;
+  const DonorTile(this.d, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final available = d['is_available'] == 1;
+    final parts = [
+      [
+        context.districtLabel(d['district']),
+        if (d['area'] != null && '${d['area']}'.isNotEmpty) '${d['area']}',
+      ].join(', '),
+      if (d['distance_km'] != null) context.tr('donor.km', {'km': d['distance_km']}),
+      if (d['rating'] != null) '★ ${context.digits(d['rating'])}',
+    ];
+    return SurfaceCard(
+      onTap: () => push(context, DonorDetailScreen(donorId: (d['donor_id'] as num).toInt())),
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          BloodBadge(d['blood_group']),
+          const Gap(14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${d['name']}', style: context.text.titleMedium),
+                const Gap(2),
+                Text(
+                  parts.join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.bodySmall?.copyWith(color: p.muted),
+                ),
+              ],
             ),
           ),
-          empty: 'No donors match your filters',
-        ),
+          const Gap(8),
+          Pill(context.tr(available ? 'donor.available' : 'donor.unavailable'), color: available ? p.success : p.muted),
+        ],
       ),
-    ]);
+    );
   }
 }
 
 class DonorDetailScreen extends StatelessWidget {
   final int donorId;
   const DonorDetailScreen({super.key, required this.donorId});
+
   @override
   Widget build(BuildContext context) {
-    final s = context.read<Session>();
-    return Scaffold(
-      appBar: AppBar(title: const Text('Donor')),
-      body: FutureBuilder(
-        future: Api.instance.get('/donors/$donorId'),
-        builder: (c, snap) {
-          if (!snap.hasData) return Center(child: snap.hasError ? Text('${snap.error}') : const CircularProgressIndicator());
-          final d = Map.from(snap.data as Map);
-          return ListView(padding: const EdgeInsets.all(20), children: [
-            Center(child: BloodBadge(d['blood_group'], size: 80)),
-            const SizedBox(height: 12),
-            Center(child: Text(d['name'], style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
-            Center(child: Text('@${d['username']} • ${d['district']}')),
-            const SizedBox(height: 8),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              if (d['phone_verified'] == 1) const Chip(avatar: Icon(Icons.verified, size: 16, color: Colors.green), label: Text('Phone verified')),
-              const SizedBox(width: 6),
-              Chip(label: Text(d['is_available'] == 1 ? 'Available' : 'Unavailable')),
-            ]),
-            const Divider(height: 28),
-            const Text('Donor Reliability', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            const SizedBox(height: 6),
-            Text(d['reliability_score'] == null ? 'Not enough activity yet' : '${d['reliability_score']}%', style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: brand)),
-            _kv('Response rate', d['response_rate'] == null ? '-' : '${d['response_rate']}%'),
-            _kv('Accepted requests', '${d['accepted_requests']}'),
-            _kv('Avg response time', d['avg_response_minutes'] == null ? '-' : '${d['avg_response_minutes']} min'),
-            _kv('Successful donations', '${d['successful_donations']}'),
-            Text(d['note'], style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
-            if (s.on('ratings')) ...[const Divider(height: 28), const Text('Rate this donor', style: TextStyle(fontWeight: FontWeight.w700)), const SizedBox(height: 6), RatingWidget(targetType: 'donor', targetId: d['user_id'])],
-            const SizedBox(height: 16),
-            if (s.on('chat') && d['user_id'] != s.userId)
-              FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(userId: d['user_id'], name: d['name']))), icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message')),
-          ]);
-        },
-      ),
+    final session = context.read<Session>();
+    return Loader(
+      load: () => Api.instance.get('/donors/$donorId'),
+      builder: (context, data, reload) {
+        final d = Map.from(data as Map);
+        final p = context.palette;
+        final userId = (d['user_id'] as num).toInt();
+        final available = d['is_available'] == 1;
+        final score = d['reliability_score'];
+        String stat(Object? v, [String suffix = '']) => v == null ? '—' : '${context.digits(v)}$suffix';
+        return Scaffold(
+          appBar: AppBar(),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            children: [
+              Center(child: BloodBadge(d['blood_group'], size: 72)),
+              const Gap(14),
+              Text('${d['name']}', textAlign: TextAlign.center, style: context.text.headlineSmall),
+              const Gap(4),
+              Text(
+                '@${d['username']} · ${context.districtLabel(d['district'])}',
+                textAlign: TextAlign.center,
+                style: context.text.bodyMedium?.copyWith(color: p.muted),
+              ),
+              const Gap(12),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (d['phone_verified'] == 1)
+                    Pill(context.tr('donor.phoneVerified'), color: p.success, icon: Icons.verified_rounded),
+                  Pill(
+                    context.tr(available ? 'donor.available' : 'donor.unavailable'),
+                    color: available ? p.success : p.muted,
+                  ),
+                ],
+              ),
+              SectionTitle(context.tr('reliability.title')),
+              SurfaceCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          score == null ? '—' : '${context.digits(score)}%',
+                          style: context.text.displaySmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: context.colors.primary,
+                          ),
+                        ),
+                        const Gap(10),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              context.tr(score == null ? 'reliability.none' : 'reliability.label'),
+                              style: TextStyle(color: p.muted),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Gap(16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: StatTile(
+                            value: stat(d['response_rate'], '%'),
+                            label: context.tr('reliability.responseRate'),
+                          ),
+                        ),
+                        Expanded(
+                          child: StatTile(
+                            value: stat(d['accepted_requests']),
+                            label: context.tr('reliability.accepted'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Gap(14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: StatTile(
+                            value: d['avg_response_minutes'] == null
+                                ? '—'
+                                : context.tr('common.minutes', {'m': d['avg_response_minutes']}),
+                            label: context.tr('reliability.avgResponse'),
+                          ),
+                        ),
+                        Expanded(
+                          child: StatTile(
+                            value: stat(d['successful_donations']),
+                            label: context.tr('reliability.donations'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Gap(14),
+                    Text(context.tr('reliability.note'), style: context.text.bodySmall?.copyWith(color: p.muted)),
+                  ],
+                ),
+              ),
+              if (session.on('ratings') && userId != session.userId) ...[
+                SectionTitle(context.tr('rating.rateDonor')),
+                SurfaceCard(
+                  child: RatingWidget(targetType: 'donor', targetId: userId),
+                ),
+              ],
+            ],
+          ),
+          bottomNavigationBar: session.on('chat') && userId != session.userId
+              ? BottomBar(
+                  child: AsyncButton(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    label: context.tr('chat.message'),
+                    onPressed: () async => push(context, ChatScreen(userId: userId, name: '${d['name']}')),
+                  ),
+                )
+              : null,
+        );
+      },
     );
   }
-
-  Widget _kv(String k, String v) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [Expanded(child: Text(k)), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]));
 }
 
-/// Create / edit my donor profile
-class DonorProfileScreen extends StatefulWidget {
+/// Create or edit my donor profile.
+class DonorProfileScreen extends StatelessWidget {
   const DonorProfileScreen({super.key});
+
   @override
-  State<DonorProfileScreen> createState() => _DonorProfileScreenState();
+  Widget build(BuildContext context) => Loader(
+    load: () => Api.instance.get('/donors/me'),
+    builder: (context, data, _) => _DonorForm(initial: data == null ? null : Map.from(data as Map)),
+  );
 }
 
-class _DonorProfileScreenState extends State<DonorProfileScreen> {
-  String _group = 'O+', _district = 'Chittagong', _gender = 'male';
-  final _area = TextEditingController();
-  DateTime? _dob, _last;
-  bool _available = true, _rare = false, _loaded = false;
+class _DonorForm extends StatefulWidget {
+  final Map? initial;
+  const _DonorForm({this.initial});
+
+  @override
+  State<_DonorForm> createState() => _DonorFormState();
+}
+
+class _DonorFormState extends State<_DonorForm> {
+  late String _group, _district, _gender;
+  late final TextEditingController _area;
+  DateTime? _dob, _lastDonation;
+  late bool _available, _rare;
   double? _lat, _lng;
-  int? _hour;
+  int? _activeHour;
 
   @override
   void initState() {
     super.initState();
-    Api.instance.get('/donors/me').then((d) {
-      if (d != null && mounted) {
-        setState(() {
-          _group = d['blood_group'];
-          _district = d['district'];
-          _gender = d['gender'] ?? 'male';
-          _area.text = d['area'] ?? '';
-          _dob = d['date_of_birth'] != null ? DateTime.tryParse(d['date_of_birth']) : null;
-          _last = d['last_donation_date'] != null ? DateTime.tryParse(d['last_donation_date']) : null;
-          _available = d['is_available'] == 1;
-          _rare = d['is_rare_network'] == 1;
-          _lat = double.tryParse('${d['latitude']}');
-          _lng = double.tryParse('${d['longitude']}');
-          _hour = d['usual_active_hour'];
-        });
+    final d = widget.initial ?? const {};
+    _group = bloodGroups.contains(d['blood_group']) ? d['blood_group'] as String : 'O+';
+    _district = districts.contains(d['district']) ? d['district'] as String : 'Chittagong';
+    _gender = (d['gender'] as String?) ?? 'male';
+    _area = TextEditingController(text: (d['area'] as String?) ?? '');
+    _dob = parseDay(d['date_of_birth']);
+    _lastDonation = parseDay(d['last_donation_date']);
+    _available = d['is_available'] == null || d['is_available'] == 1;
+    _rare = d['is_rare_network'] == 1;
+    _lat = (d['latitude'] as num?)?.toDouble();
+    _lng = (d['longitude'] as num?)?.toDouble();
+    _activeHour = (d['usual_active_hour'] as num?)?.toInt();
+  }
+
+  @override
+  void dispose() {
+    _area.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate({required bool dob}) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: (dob ? _dob : _lastDonation) ?? (dob ? DateTime(now.year - 25) : now),
+      firstDate: dob ? DateTime(1950) : DateTime(2010),
+      lastDate: dob ? DateTime(now.year - 16, now.month, now.day) : now,
+    );
+    if (picked == null) return;
+    setState(() {
+      if (dob) {
+        _dob = picked;
+      } else {
+        _lastDonation = picked;
       }
-      if (mounted) setState(() => _loaded = true);
     });
   }
 
-  Future<DateTime?> _date(DateTime? init, DateTime first, DateTime last) => showDatePicker(context: context, initialDate: init ?? DateTime(2000), firstDate: first, lastDate: last);
-
   Future<void> _locate() async {
-    try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      final p = await Geolocator.getCurrentPosition();
-      setState(() { _lat = p.latitude; _lng = p.longitude; });
-    } catch (_) {
-      if (mounted) toast(context, 'Could not get location', error: true);
+    final pos = await currentPosition(context);
+    if (pos != null && mounted) {
+      setState(() {
+        _lat = pos.latitude;
+        _lng = pos.longitude;
+      });
     }
   }
 
   Future<void> _save() async {
-    try {
-      await Api.instance.put('/donors/me', {
-        'blood_group': _group, 'district': _district, 'gender': _gender, 'area': _area.text,
-        'date_of_birth': _dob?.toIso8601String().substring(0, 10), 'last_donation_date': _last?.toIso8601String().substring(0, 10),
-        'is_available': _available, 'is_rare_network': _rare, 'latitude': _lat, 'longitude': _lng, 'usual_active_hour': _hour,
-      });
-      if (mounted) {
-        toast(context, 'Donor profile saved');
-        Navigator.pop(context);
-      }
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
-    }
+    await Api.instance.put('/donors/me', {
+      'blood_group': _group,
+      'district': _district,
+      'gender': _gender,
+      'area': _area.text.trim(),
+      'date_of_birth': _dob == null ? null : toServerDay(_dob!),
+      'last_donation_date': _lastDonation == null ? null : toServerDay(_lastDonation!),
+      'is_available': _available,
+      'is_rare_network': _rare,
+      'latitude': _lat,
+      'longitude': _lng,
+      'usual_active_hour': _activeHour,
+    });
+    if (!mounted) return;
+    toast(context, context.tr('donor.saved'));
+    Navigator.pop(context, true);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+    final p = context.palette;
     return Scaffold(
-      appBar: AppBar(title: const Text('Donor profile')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        DropdownButtonFormField<String>(value: _group, decoration: const InputDecoration(labelText: 'Blood group'), items: [for (final g in bloodGroups) DropdownMenuItem(value: g, child: Text(g))], onChanged: (v) => setState(() => _group = v!)),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(value: _gender, decoration: const InputDecoration(labelText: 'Gender'), items: const [DropdownMenuItem(value: 'male', child: Text('Male')), DropdownMenuItem(value: 'female', child: Text('Female')), DropdownMenuItem(value: 'other', child: Text('Other'))], onChanged: (v) => setState(() => _gender = v!)),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(value: _district, decoration: const InputDecoration(labelText: 'District'), items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(d))], onChanged: (v) => setState(() => _district = v!)),
-        const SizedBox(height: 12),
-        TextField(controller: _area, decoration: const InputDecoration(labelText: 'Area / neighbourhood')),
-        const SizedBox(height: 12),
-        InkWell(onTap: () async { final d = await _date(_dob, DateTime(1950), DateTime.now().subtract(const Duration(days: 365 * 16))); if (d != null) setState(() => _dob = d); }, child: InputDecorator(decoration: const InputDecoration(labelText: 'Date of birth', prefixIcon: Icon(Icons.cake_outlined)), child: Text(_dob == null ? 'Select' : fmtDay(_dob!.toIso8601String())))),
-        const SizedBox(height: 12),
-        InkWell(onTap: () async { final d = await _date(_last, DateTime(2010), DateTime.now()); if (d != null) setState(() => _last = d); }, child: InputDecorator(decoration: const InputDecoration(labelText: 'Last donation date', prefixIcon: Icon(Icons.event_available)), child: Text(_last == null ? 'Never / not sure' : fmtDay(_last!.toIso8601String())))),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int?>(value: _hour, decoration: const InputDecoration(labelText: 'Usually active around'), items: [const DropdownMenuItem(value: null, child: Text('Not set')), for (var h = 6; h <= 23; h++) DropdownMenuItem(value: h, child: Text('${h % 12 == 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}'))], onChanged: (v) => setState(() => _hour = v)),
-        const SizedBox(height: 8),
-        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.my_location), title: Text(_lat == null ? 'Set my location' : 'Location set (${_lat!.toStringAsFixed(3)}, ${_lng!.toStringAsFixed(3)})'), subtitle: const Text('Used for travel-time matching. Never shown exactly to others.'), onTap: _locate),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Available to donate'), value: _available, onChanged: (v) => setState(() => _available = v)),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Join Rare Donor network'), subtitle: const Text('Get high-priority alerts for rare blood group requests'), value: _rare, onChanged: (v) => setState(() => _rare = v)),
-        const SizedBox(height: 12),
-        FilledButton(onPressed: _save, child: const Text('Save')),
-      ]),
+      appBar: AppBar(title: Text(context.tr(widget.initial == null ? 'donor.become' : 'donor.profile'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: [
+          SectionTitle(context.tr('donor.sectionBasics'), padding: const EdgeInsets.fromLTRB(4, 8, 4, 10)),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _group,
+                  decoration: InputDecoration(labelText: context.tr('field.bloodGroup')),
+                  items: [for (final g in bloodGroups) DropdownMenuItem(value: g, child: Text(g))],
+                  onChanged: (v) => _group = v ?? _group,
+                ),
+              ),
+              const Gap(12),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _gender,
+                  decoration: InputDecoration(labelText: context.tr('field.gender')),
+                  items: [
+                    for (final g in ['male', 'female', 'other'])
+                      DropdownMenuItem(value: g, child: Text(context.tr('gender.$g'))),
+                  ],
+                  onChanged: (v) => _gender = v ?? _gender,
+                ),
+              ),
+            ],
+          ),
+          const Gap(12),
+          PickerField(
+            label: context.tr('field.dob'),
+            value: _dob == null ? context.tr('common.select') : fmtDate(context, _dob),
+            icon: Icons.cake_outlined,
+            onTap: () => _pickDate(dob: true),
+          ),
+          SectionTitle(context.tr('donor.sectionLocation')),
+          DropdownButtonFormField<String>(
+            initialValue: _district,
+            decoration: InputDecoration(labelText: context.tr('field.district')),
+            items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(context.districtLabel(d)))],
+            onChanged: (v) => _district = v ?? _district,
+          ),
+          const Gap(12),
+          TextField(
+            controller: _area,
+            decoration: InputDecoration(labelText: context.tr('field.area')),
+          ),
+          const Gap(12),
+          SurfaceCard(
+            onTap: _locate,
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Icon(Icons.my_location_rounded, color: _lat == null ? p.muted : p.success),
+                const Gap(12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr(_lat == null ? 'donor.setLocation' : 'donor.locationSet'),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const Gap(2),
+                      Text(context.tr('donor.locationHint'), style: context.text.bodySmall?.copyWith(color: p.muted)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SectionTitle(context.tr('donor.sectionDonation')),
+          PickerField(
+            label: context.tr('field.lastDonation'),
+            value: _lastDonation == null ? context.tr('donor.never') : fmtDate(context, _lastDonation),
+            icon: Icons.event_available_rounded,
+            onTap: () => _pickDate(dob: false),
+          ),
+          const Gap(12),
+          DropdownButtonFormField<int?>(
+            initialValue: _activeHour,
+            decoration: InputDecoration(labelText: context.tr('field.activeHour')),
+            items: [
+              DropdownMenuItem<int?>(value: null, child: Text(context.tr('common.notSet'))),
+              for (var h = 6; h <= 23; h++) DropdownMenuItem<int?>(value: h, child: Text(hourLabel(context, h))),
+            ],
+            onChanged: (v) => _activeHour = v,
+          ),
+          const Gap(12),
+          SurfaceCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  title: Text(context.tr('donor.availableToggle')),
+                  value: _available,
+                  onChanged: (v) => setState(() => _available = v),
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                SwitchListTile(
+                  title: Text(context.tr('donor.rareNetwork')),
+                  subtitle: Text(context.tr('donor.rareNetworkHint')),
+                  value: _rare,
+                  onChanged: (v) => setState(() => _rare = v),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: BottomBar(
+        child: AsyncButton(label: context.tr('common.save'), onPressed: _save),
+      ),
     );
   }
 }

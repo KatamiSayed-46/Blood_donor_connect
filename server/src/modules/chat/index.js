@@ -7,7 +7,11 @@ const router = express.Router();
 
 async function saveAndSend(from, { to, body, request_id }) {
   const [r] = await db.query('INSERT INTO messages (request_id,sender_id,receiver_id,body,status) VALUES (?,?,?,?,?)', [
-    request_id || null, from, to, body, isOnline(to) ? 'delivered' : 'sent',
+    request_id || null,
+    from,
+    to,
+    body,
+    isOnline(to) ? 'delivered' : 'sent',
   ]);
   const [[msg]] = await db.query('SELECT * FROM messages WHERE message_id=?', [r.insertId]);
   emitToUser(to, 'chat:message', msg);
@@ -41,7 +45,10 @@ router.get('/with/:userId', requireAuth, async (req, res) => {
     `SELECT * FROM messages WHERE (sender_id=? AND receiver_id=?) OR (sender_id=? AND receiver_id=?) ORDER BY message_id DESC LIMIT ? OFFSET ?`,
     [me, other, other, me, limit, offset]
   );
-  await db.query("UPDATE messages SET status='read' WHERE sender_id=? AND receiver_id=? AND status<>'read'", [other, me]);
+  await db.query("UPDATE messages SET status='read' WHERE sender_id=? AND receiver_id=? AND status<>'read'", [
+    other,
+    me,
+  ]);
   emitToUser(other, 'chat:read', { by: me });
   const [[u]] = await db.query('SELECT user_id,name,username,profile_image FROM users WHERE user_id=?', [other]);
   res.json({ user: u && { ...u, online: isOnline(other) }, page, data: rows.reverse() });
@@ -63,7 +70,10 @@ function onSocket(_io, socket) {
   socket.on('chat:typing', (p) => p?.to && emitToUser(p.to, 'chat:typing', { from: me, typing: !!p.typing }));
   socket.on('chat:read', async (p) => {
     if (!p?.from) return;
-    await db.query("UPDATE messages SET status='read' WHERE sender_id=? AND receiver_id=? AND status<>'read'", [p.from, me]);
+    await db.query("UPDATE messages SET status='read' WHERE sender_id=? AND receiver_id=? AND status<>'read'", [
+      p.from,
+      me,
+    ]);
     emitToUser(p.from, 'chat:read', { by: me });
   });
 }

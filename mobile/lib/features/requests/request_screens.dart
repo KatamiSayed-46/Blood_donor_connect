@@ -1,104 +1,185 @@
-import 'dart:ui' show FontFeature;
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
+import '../../core/constants.dart';
+import '../../core/format.dart';
+import '../../core/i18n.dart';
 import '../../core/session.dart';
-import '../../core/ui.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
 import '../chat/chat_screens.dart';
 import '../ratings/rating_widget.dart';
 
+/// Bumped whenever a request changes so lists can refresh.
+final requestsChanged = ValueNotifier<int>(0);
+
 class RequestsScreen extends StatefulWidget {
   const RequestsScreen({super.key});
+
   @override
   State<RequestsScreen> createState() => _RequestsScreenState();
 }
 
-class _RequestsScreenState extends State<RequestsScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tc = TabController(length: 3, vsync: this);
-  String? _group;
+class _RequestsScreenState extends State<RequestsScreen> {
+  int _segment = 0;
+  String _group = '';
 
   @override
   Widget build(BuildContext context) {
-    return Column(children: [
-      TabBar(controller: _tc, tabs: const [Tab(text: 'All open'), Tab(text: 'For me'), Tab(text: 'My requests')]),
-      Expanded(
-        child: TabBarView(controller: _tc, children: [
-          Column(children: [
-            SizedBox(
-              height: 48,
-              child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 8), children: [
-                for (final g in [null, ...bloodGroups])
-                  Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: ChoiceChip(label: Text(g ?? 'All'), selected: _group == g, onSelected: (_) => setState(() => _group = g)),
-                  ),
-              ]),
-            ),
-            Expanded(
-              child: PagedList(
-                reloadKey: _group,
-                fetch: (p) async => Map.from(await Api.instance.get('/requests', query: {'page': p, 'bloodGroup': _group})),
-                itemBuilder: (c, r) => RequestCard(r),
-                empty: 'No open requests',
+    return ValueListenableBuilder<int>(
+      valueListenable: requestsChanged,
+      builder: (context, version, _) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(value: 0, label: Text(context.tr('request.tabOpen'))),
+                  ButtonSegment(value: 1, label: Text(context.tr('request.tabForMe'))),
+                  ButtonSegment(value: 2, label: Text(context.tr('request.tabMine'))),
+                ],
+                selected: {_segment},
+                onSelectionChanged: (v) => setState(() => _segment = v.first),
               ),
             ),
-          ]),
-          const _ForMe(),
-          PagedList(fetch: (p) async => Map.from(await Api.instance.get('/requests/mine', query: {'page': p})), itemBuilder: (c, r) => RequestCard(r), empty: "You haven't made any requests"),
-        ]),
+          ),
+          if (_segment == 0)
+            SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  for (final g in ['', ...bloodGroups])
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: ChoiceChip(
+                        label: Text(g.isEmpty ? context.tr('common.all') : g),
+                        selected: _group == g,
+                        onSelected: (_) => setState(() => _group = g),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: switch (_segment) {
+              0 => PagedList(
+                key: ValueKey('open-$_group-$version'),
+                fetch: (p) async =>
+                    Map.from(await Api.instance.get('/requests', query: {'page': p, 'bloodGroup': _group})),
+                itemBuilder: (_, r) => RequestCard(r),
+                emptyIcon: Icons.water_drop_outlined,
+                emptyTitle: context.tr('request.emptyOpen'),
+                emptyMessage: context.tr('request.emptyOpenHint'),
+              ),
+              1 => PagedList(
+                key: ValueKey('for-me-$version'),
+                fetch: (_) async => {'page': 1, 'pages': 1, 'data': await Api.instance.get('/requests/for-me')},
+                itemBuilder: (_, r) => RequestCard(r),
+                emptyIcon: Icons.notifications_none_rounded,
+                emptyTitle: context.tr('request.emptyForMe'),
+                emptyMessage: context.tr('request.emptyForMeHint'),
+              ),
+              _ => PagedList(
+                key: ValueKey('mine-$version'),
+                fetch: (p) async => Map.from(await Api.instance.get('/requests/mine', query: {'page': p})),
+                itemBuilder: (_, r) => RequestCard(r),
+                emptyIcon: Icons.assignment_outlined,
+                emptyTitle: context.tr('request.emptyMine'),
+                emptyMessage: context.tr('request.emptyMineHint'),
+              ),
+            },
+          ),
+        ],
       ),
-    ]);
+    );
   }
-}
-
-class _ForMe extends StatelessWidget {
-  const _ForMe();
-  @override
-  Widget build(BuildContext context) => FutureBuilder(
-        future: Api.instance.get('/requests/for-me'),
-        builder: (c, snap) {
-          if (!snap.hasData) return Center(child: snap.hasError ? Text('${snap.error}') : const CircularProgressIndicator());
-          final list = List<Map>.from(snap.data as List);
-          if (list.isEmpty) return const Center(child: Text('No requests assigned to you'));
-          return ListView(padding: const EdgeInsets.all(12), children: [for (final r in list) RequestCard(r)]);
-        },
-      );
 }
 
 class RequestCard extends StatelessWidget {
   final Map r;
   const RequestCard(this.r, {super.key});
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RequestDetailScreen(id: r['request_id']))),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            BloodBadge(r['blood_group'], size: 52),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [Expanded(child: Text(r['hospital'], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))), UrgencyChip(r['urgency'])]),
-                const SizedBox(height: 2),
-                Text('${r['units']} unit(s) • ${r['district']} • ${r['patient_name']}'),
-                const SizedBox(height: 2),
-                Text('Needed by ${fmtDate(r['required_at'])}', style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
-                const SizedBox(height: 6),
-                Wrap(spacing: 10, children: [
-                  VerifiedChip(r['verification'] == 'verified'),
-                  if (r['is_possible_duplicate'] == 1) const Text('⚠️ Possible duplicate', style: TextStyle(fontSize: 12)),
-                  Text(r['status'].toString().replaceAll('_', ' '), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                ]),
-              ]),
+    final p = context.palette;
+    final status = '${r['status']}';
+    final closed = closedStatuses.contains(status);
+    final deadline = parseServerTime(r['required_at']);
+    final soon = deadline != null && deadline.difference(DateTime.now()).inMinutes < 60;
+    return SurfaceCard(
+      onTap: () => push(context, RequestDetailScreen(id: (r['request_id'] as num).toInt())),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          BloodBadge(r['blood_group'], size: 48),
+          const Gap(14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${r['hospital']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const Gap(8),
+                    UrgencyPill(r['urgency']),
+                  ],
+                ),
+                const Gap(2),
+                Text(
+                  context.tr('request.summary', {'n': r['units'], 'place': context.districtLabel(r['district'])}),
+                  style: context.text.bodyMedium?.copyWith(color: p.muted),
+                ),
+                const Gap(10),
+                Row(
+                  children: [
+                    Icon(
+                      closed ? Icons.flag_outlined : Icons.schedule_rounded,
+                      size: 15,
+                      color: !closed && soon ? p.danger : p.muted,
+                    ),
+                    const Gap(4),
+                    Expanded(
+                      child: Text(
+                        closed
+                            ? context.statusLabel(status)
+                            : '${timeLeft(context, deadline)} · ${context.statusLabel(status)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodySmall?.copyWith(
+                          color: !closed && soon ? p.danger : p.muted,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const Gap(8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    VerifiedPill(r['verification'] == 'verified'),
+                    if (r['is_possible_duplicate'] == 1)
+                      Pill(context.tr('request.possibleDuplicate'), color: p.warning, icon: Icons.content_copy_rounded),
+                  ],
+                ),
+              ],
             ),
-          ]),
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -106,110 +187,214 @@ class RequestCard extends StatelessWidget {
 
 class CreateRequestScreen extends StatefulWidget {
   const CreateRequestScreen({super.key});
+
   @override
   State<CreateRequestScreen> createState() => _CreateRequestScreenState();
 }
 
 class _CreateRequestScreenState extends State<CreateRequestScreen> {
   final _form = GlobalKey<FormState>();
-  final _patient = TextEditingController(), _hospital = TextEditingController(), _phone = TextEditingController(), _details = TextEditingController();
+  final _patient = TextEditingController();
+  final _hospital = TextEditingController();
+  final _phone = TextEditingController();
+  final _details = TextEditingController();
   String _group = 'O+', _district = 'Chittagong', _urgency = 'normal';
   int _units = 1;
   DateTime _when = DateTime.now().add(const Duration(hours: 6));
-  bool _busy = false;
 
-  Future<void> _pick() async {
-    final d = await showDatePicker(context: context, initialDate: _when, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 60)));
-    if (d == null || !mounted) return;
-    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_when));
-    if (t == null) return;
-    setState(() => _when = DateTime(d.year, d.month, d.day, t.hour, t.minute));
+  @override
+  void dispose() {
+    for (final c in [_patient, _hospital, _phone, _details]) {
+      c.dispose();
+    }
+    super.dispose();
   }
 
-  Map<String, dynamic> get _body => {
-        'patient_name': _patient.text.trim(),
-        'blood_group': _group,
-        'units': _units,
-        'hospital': _hospital.text.trim(),
-        'district': _district,
-        'required_at': _when.toUtc().toIso8601String().substring(0, 19).replaceFirst('T', ' '),
-        'urgency': _urgency,
-        'details': _details.text.trim(),
-        'contact_phone': _phone.text.trim().isEmpty ? null : _phone.text.trim(),
-      };
+  Future<void> _pickWhen() async {
+    final now = DateTime.now();
+    final day = await showDatePicker(
+      context: context,
+      initialDate: _when,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 60)),
+    );
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_when));
+    if (time == null || !mounted) return;
+    final picked = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+    if (picked.isBefore(DateTime.now())) {
+      toast(context, context.tr('request.pastTime'), error: true);
+      return;
+    }
+    setState(() => _when = picked);
+  }
+
+  Map<String, Object?> get _body => {
+    'patient_name': _patient.text.trim(),
+    'blood_group': _group,
+    'units': _units,
+    'hospital': _hospital.text.trim(),
+    'district': _district,
+    'required_at': toServerTime(_when),
+    'urgency': _urgency,
+    'details': _details.text.trim(),
+    'contact_phone': _phone.text.trim().isEmpty ? null : _phone.text.trim(),
+  };
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
-    setState(() => _busy = true);
-    try {
-      final chk = await Api.instance.post('/requests/check-duplicate', _body);
-      if (chk['possible_duplicate'] == true && mounted) {
-        final m = chk['matches'][0];
-        final go = await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('⚠️ Possible duplicate request'),
-            content: Text('A similar request for ${m['blood_group']} at ${m['hospital']} was created recently (${m['similarity']}% similar). Create anyway?'),
-            actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('View existing')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Create anyway'))],
-          ),
-        );
-        if (go != true) {
-          if (mounted) {
-            Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => RequestDetailScreen(id: m['request_id'])));
-          }
-          setState(() => _busy = false);
-          return;
-        }
-      }
-      final r = await Api.instance.post('/requests', _body);
-      if (!mounted) return;
-      toast(context, _urgency == 'normal' ? 'Request created' : 'Request created. Contacting best donors now');
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => RequestDetailScreen(id: r['request_id'])));
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+    if (_when.isBefore(DateTime.now())) {
+      toast(context, context.tr('request.pastTime'), error: true);
+      return;
     }
-    if (mounted) setState(() => _busy = false);
+    final navigator = Navigator.of(context);
+    final check = await Api.instance.post('/requests/check-duplicate', _body);
+    if (!mounted) return;
+    if (check['possible_duplicate'] == true) {
+      final match = Map.from((check['matches'] as List).first as Map);
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (d) => AlertDialog(
+          icon: Icon(Icons.content_copy_rounded, color: d.palette.warning),
+          title: Text(context.tr('duplicate.title')),
+          content: Text(
+            context.tr('duplicate.body', {
+              'group': match['blood_group'],
+              'hospital': match['hospital'],
+              'pct': match['similarity'],
+            }),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, 'view'), child: Text(context.tr('duplicate.view'))),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(64, 44)),
+              onPressed: () => Navigator.pop(d, 'create'),
+              child: Text(context.tr('duplicate.create')),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || !mounted) return;
+      if (choice == 'view') {
+        navigator.pushReplacement(
+          MaterialPageRoute(builder: (_) => RequestDetailScreen(id: (match['request_id'] as num).toInt())),
+        );
+        return;
+      }
+    }
+    final created = await Api.instance.post('/requests', _body);
+    requestsChanged.value++;
+    if (!mounted) return;
+    toast(context, context.tr(_urgency == 'normal' ? 'request.created' : 'request.createdUrgent'));
+    navigator.pushReplacement(
+      MaterialPageRoute(builder: (_) => RequestDetailScreen(id: (created['request_id'] as num).toInt())),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    String? required(String? v) => (v ?? '').trim().isEmpty ? context.tr('validation.required') : null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Request blood')),
+      appBar: AppBar(title: Text(context.tr('request.new'))),
       body: Form(
         key: _form,
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          Row(children: [
-            Expanded(child: DropdownButtonFormField<String>(value: _group, decoration: const InputDecoration(labelText: 'Blood group'), items: [for (final g in bloodGroups) DropdownMenuItem(value: g, child: Text(g))], onChanged: (v) => setState(() => _group = v!))),
-            const SizedBox(width: 12),
-            Expanded(child: DropdownButtonFormField<int>(value: _units, decoration: const InputDecoration(labelText: 'Units'), items: [for (var i = 1; i <= 6; i++) DropdownMenuItem(value: i, child: Text('$i'))], onChanged: (v) => setState(() => _units = v!))),
-          ]),
-          const SizedBox(height: 12),
-          TextFormField(controller: _patient, decoration: const InputDecoration(labelText: 'Patient name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
-          const SizedBox(height: 12),
-          TextFormField(controller: _hospital, decoration: const InputDecoration(labelText: 'Hospital', prefixIcon: Icon(Icons.local_hospital_outlined)), validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(value: _district, decoration: const InputDecoration(labelText: 'District'), items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(d))], onChanged: (v) => setState(() => _district = v!)),
-          const SizedBox(height: 12),
-          InkWell(
-            onTap: _pick,
-            child: InputDecorator(decoration: const InputDecoration(labelText: 'Needed by', prefixIcon: Icon(Icons.event)), child: Text(fmtDate(_when.toIso8601String()))),
-          ),
-          const SizedBox(height: 12),
-          const Text('Urgency'),
-          const SizedBox(height: 6),
-          SegmentedButton<String>(
-            segments: const [ButtonSegment(value: 'normal', label: Text('Normal')), ButtonSegment(value: 'urgent', label: Text('Urgent')), ButtonSegment(value: 'critical', label: Text('Critical'))],
-            selected: {_urgency},
-            onSelectionChanged: (v) => setState(() => _urgency = v.first),
-          ),
-          if (_urgency != 'normal') Padding(padding: const EdgeInsets.only(top: 6), child: Text('Urgent requests start the Emergency Donor Chain automatically.', style: TextStyle(color: Colors.grey.shade600, fontSize: 12))),
-          const SizedBox(height: 12),
-          TextFormField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Hospital / contact phone (helps verification)', prefixIcon: Icon(Icons.phone_outlined))),
-          const SizedBox(height: 12),
-          TextFormField(controller: _details, maxLines: 3, decoration: const InputDecoration(labelText: 'Details (optional)')),
-          const SizedBox(height: 20),
-          FilledButton(onPressed: _busy ? null : _submit, child: _busy ? const CircularProgressIndicator(color: Colors.white) : const Text('Submit request')),
-        ]),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            SectionTitle(context.tr('request.sectionBlood'), padding: const EdgeInsets.fromLTRB(4, 8, 4, 10)),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _group,
+                    decoration: InputDecoration(labelText: context.tr('field.bloodGroup')),
+                    items: [for (final g in bloodGroups) DropdownMenuItem(value: g, child: Text(g))],
+                    onChanged: (v) => _group = v ?? _group,
+                  ),
+                ),
+                const Gap(12),
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    initialValue: _units,
+                    decoration: InputDecoration(labelText: context.tr('field.units')),
+                    items: [for (var i = 1; i <= 6; i++) DropdownMenuItem(value: i, child: Text(context.digits(i)))],
+                    onChanged: (v) => _units = v ?? _units,
+                  ),
+                ),
+              ],
+            ),
+            const Gap(16),
+            Text(context.tr('field.urgency'), style: context.text.labelLarge?.copyWith(color: context.palette.muted)),
+            const Gap(8),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final u in ['normal', 'urgent', 'critical'])
+                    ButtonSegment(value: u, label: Text(context.urgencyLabel(u))),
+                ],
+                selected: {_urgency},
+                onSelectionChanged: (v) => setState(() => _urgency = v.first),
+              ),
+            ),
+            if (_urgency != 'normal') ...[
+              const Gap(10),
+              Notice(icon: Icons.bolt_rounded, color: context.palette.info, text: context.tr('request.chainHint')),
+            ],
+            SectionTitle(context.tr('request.sectionPatient')),
+            TextFormField(
+              controller: _patient,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(labelText: context.tr('field.patientName')),
+              validator: required,
+            ),
+            const Gap(12),
+            TextFormField(
+              controller: _hospital,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(
+                labelText: context.tr('field.hospital'),
+                prefixIcon: const Icon(Icons.local_hospital_outlined),
+              ),
+              validator: required,
+            ),
+            const Gap(12),
+            DropdownButtonFormField<String>(
+              initialValue: _district,
+              decoration: InputDecoration(labelText: context.tr('field.district')),
+              items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(context.districtLabel(d)))],
+              onChanged: (v) => _district = v ?? _district,
+            ),
+            SectionTitle(context.tr('request.sectionWhen')),
+            PickerField(
+              label: context.tr('field.neededBy'),
+              value: fmtDateTime(context, _when),
+              icon: Icons.event_rounded,
+              onTap: _pickWhen,
+            ),
+            SectionTitle(context.tr('request.sectionContact')),
+            TextFormField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: InputDecoration(
+                labelText: context.tr('field.contactPhone'),
+                helperText: context.tr('request.contactHelper'),
+                prefixIcon: const Icon(Icons.phone_outlined),
+              ),
+            ),
+            const Gap(12),
+            TextFormField(
+              controller: _details,
+              maxLines: 3,
+              decoration: InputDecoration(labelText: context.tr('field.detailsOptional'), alignLabelWithHint: true),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: BottomBar(
+        child: AsyncButton(label: context.tr('request.submit'), onPressed: _submit),
       ),
     );
   }
@@ -218,302 +403,610 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
 class RequestDetailScreen extends StatefulWidget {
   final int id;
   const RequestDetailScreen({super.key, required this.id});
+
   @override
   State<RequestDetailScreen> createState() => _RequestDetailScreenState();
 }
 
 class _RequestDetailScreenState extends State<RequestDetailScreen> {
-  Map? r;
-  Map? chain;
-  List<Map> ranked = [];
-  String? error;
-  Timer? _tick;
-  int _secs = 0;
-  String? _progress;
+  late final Session _session;
+  Map? _r;
+  Map? _chain;
+  List<Map> _ranked = const [];
+  Object? _error;
+  String? _donorProgress; // live updates from the donor
+  String? _myProgress; // what I (as donor) last sent
 
   @override
   void initState() {
     super.initState();
+    _session = context.read<Session>();
+    _session
+      ..joinRoom('request', widget.id)
+      ..listen('request:status', _onEvent)
+      ..listen('chain:update', _onEvent)
+      ..listen('squad:update', _onEvent)
+      ..listen('donor:progress', _onProgress);
     _load();
-    final sock = context.read<Session>().socket;
-    sock?.emit('request:join', widget.id);
-    sock?.on('request:status', _onUpdate);
-    sock?.on('chain:update', _onUpdate);
-    sock?.on('donor:progress', (d) {
-      if (d['request_id'] == widget.id && mounted) setState(() => _progress = d['progress']);
-    });
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _secs > 0) setState(() => _secs--);
-    });
-  }
-
-  void _onUpdate(dynamic d) {
-    if (d is Map && d['request_id'] == widget.id) _load();
   }
 
   @override
   void dispose() {
-    _tick?.cancel();
-    final sock = context.read<Session>().socket;
-    sock?.emit('request:leave', widget.id);
-    sock?.off('request:status', _onUpdate);
-    sock?.off('chain:update', _onUpdate);
+    _session
+      ..leaveRoom('request', widget.id)
+      ..unlisten('request:status', _onEvent)
+      ..unlisten('chain:update', _onEvent)
+      ..unlisten('squad:update', _onEvent)
+      ..unlisten('donor:progress', _onProgress);
     super.dispose();
   }
 
-  bool get _mine => r?['requester_id'] == context.read<Session>().userId;
+  void _onEvent(dynamic d) {
+    if (d is Map && d['request_id'] == widget.id) _load();
+  }
+
+  void _onProgress(dynamic d) {
+    if (d is Map && d['request_id'] == widget.id && mounted) setState(() => _donorProgress = '${d['progress']}');
+  }
+
+  bool get _mine => _r?['requester_id'] == _session.userId;
 
   Future<void> _load() async {
-    final s = context.read<Session>();
     try {
       final d = Map.from(await Api.instance.get('/requests/${widget.id}'));
-      Map? c;
-      var rk = <Map>[];
-      if (d['requester_id'] == s.userId) {
-        if (s.on('emergencyChain')) c = Map.from(await Api.instance.get('/chain/${widget.id}'));
-        if (s.on('matching') && ['OPEN', 'MATCHING'].contains(d['status'])) {
-          rk = List<Map>.from((await Api.instance.get('/matching/request/${widget.id}', query: {'limit': 5}))['donors']);
-        }
+      Map? chain;
+      var ranked = <Map>[];
+      if (d['requester_id'] == _session.userId) {
+        final open = ['OPEN', 'MATCHING'].contains(d['status']);
+        Future<dynamic> optional(bool enabled, Future<dynamic> Function() f) =>
+            enabled ? f().catchError((_) => null) : Future.value(null);
+        final results = await Future.wait([
+          optional(_session.on('emergencyChain'), () => Api.instance.get('/chain/${widget.id}')),
+          optional(
+            _session.on('matching') && open,
+            () => Api.instance.get('/matching/request/${widget.id}', query: {'limit': 5}),
+          ),
+        ]);
+        if (results[0] != null) chain = Map.from(results[0] as Map);
+        if (results[1] != null) ranked = List<Map>.from(results[1]['donors'] as List);
       }
-      if (mounted) {
-        setState(() {
-          r = d;
-          chain = c;
-          ranked = rk;
-          _secs = d['seconds_remaining'];
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _r = d;
+        _chain = chain;
+        _ranked = ranked;
+        _error = null;
+      });
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => _error = e);
     }
   }
 
-  Future<void> _act(Future<dynamic> Function() f, String ok) async {
-    try {
-      await f();
-      if (mounted) toast(context, ok);
-      _load();
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
-    }
+  Future<void> _post(String path, {Object? body, String? done}) async {
+    await Api.instance.post(path, body);
+    requestsChanged.value++;
+    if (done != null && mounted) toast(context, context.tr(done));
+    await _load();
   }
 
-  String _countdown() {
-    final h = _secs ~/ 3600, m = (_secs % 3600) ~/ 60, s = _secs % 60;
-    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  void _openChat(int userId, Object? name) =>
+      push(context, ChatScreen(userId: userId, name: '$name', requestId: widget.id));
+
+  Future<void> _openSquad() async {
+    var squad = await Api.instance.get('/squads/by-request/${widget.id}');
+    if (squad == null && _mine) squad = await Api.instance.post('/squads', {'request_id': widget.id});
+    if (!mounted) return;
+    if (squad == null) {
+      toast(context, context.tr('squad.none'));
+      return;
+    }
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SquadSheet(squad: Map.from(squad as Map)),
+    );
+    _load();
+  }
+
+  Future<void> _cancel() async {
+    final ok = await confirm(
+      context,
+      title: context.tr('request.cancelTitle'),
+      message: context.tr('request.cancelBody'),
+      confirmLabel: context.tr('request.cancel'),
+      destructive: true,
+    );
+    if (!ok) return;
+    await Api.instance.delete('/requests/${widget.id}');
+    requestsChanged.value++;
+    await _load();
+  }
+
+  Future<void> _report() async {
+    final reason = await promptText(
+      context,
+      title: context.tr('report.title'),
+      hint: context.tr('report.hint'),
+      confirmLabel: context.tr('report.send'),
+    );
+    if (reason == null || reason.isEmpty) return;
+    await Api.instance.post('/community/report', {'target_type': 'request', 'target_id': widget.id, 'reason': reason});
+    if (mounted) toast(context, context.tr('report.thanks'));
+  }
+
+  Future<void> _setProgress(String progress) async {
+    await Api.instance.post('/requests/${widget.id}/donor-progress', {'progress': progress});
+    if (!mounted) return;
+    setState(() => _myProgress = progress);
+    toast(context, context.tr('request.requesterNotified'));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (r == null) return Scaffold(appBar: AppBar(), body: Center(child: error != null ? Text(error!) : const CircularProgressIndicator()));
-    final d = r!;
-    final s = context.watch<Session>();
-    final closed = ['CANCELLED', 'REQUEST_COMPLETED', 'DONATION_COMPLETED'].contains(d['status']);
-    final critical = _secs > 0 && _secs <= 1800 && !closed;
-    final accepted = List<Map>.from(d['accepted_donors']);
-    final iAccepted = accepted.any((a) => a['user_id'] == s.userId);
+    final r = _r;
+    if (r == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: _error == null
+            ? const StateView.loading()
+            : StateView(
+                icon: Icons.cloud_off_rounded,
+                title: context.tr('error.loadFailed'),
+                message: errorText(context, _error!),
+                actionLabel: context.tr('common.retry'),
+                onAction: _load,
+              ),
+      );
+    }
+
+    final p = context.palette;
+    final status = '${r['status']}';
+    final closed = closedStatuses.contains(status);
+    final deadline = parseServerTime(r['required_at']);
+    final accepted = List<Map>.from(r['accepted_donors'] as List? ?? const []);
+    final iAccepted = accepted.any((a) => a['user_id'] == _session.userId);
+    final units = (r['units'] as num).toInt();
+    final secured = (r['units_secured'] as num?)?.toInt() ?? 0;
+    final details = '${r['details'] ?? ''}'.trim();
+    final groups = List<Map>.from(_chain?['groups'] as List? ?? const []);
+
+    final menu = <PopupMenuEntry<String>>[
+      if (_session.on('squads') && !closed) PopupMenuItem(value: 'squad', child: Text(context.tr('squad.title'))),
+      if (_mine && !closed) PopupMenuItem(value: 'cancel', child: Text(context.tr('request.cancel'))),
+      if (!_mine && _session.on('community')) PopupMenuItem(value: 'report', child: Text(context.tr('report.title'))),
+    ];
+
     return Scaffold(
-      appBar: AppBar(title: Text('${d['blood_group']} request')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        if (!closed)
-          Card(
-            color: critical ? Colors.red.shade50 : null,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(children: [
-                Text('${d['blood_group']} BLOOD NEEDED', style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1)),
-                const SizedBox(height: 4),
-                Text(_secs > 0 ? _countdown() : 'Deadline passed', style: TextStyle(fontSize: 38, fontWeight: FontWeight.w800, color: critical ? Colors.red.shade700 : brand, fontFeatures: const [FontFeature.tabularFigures()])),
-                if (critical) Text('Critical: ${_secs ~/ 60} minutes remaining', style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.w600)),
-              ]),
-            ),
-          ),
-        const SizedBox(height: 8),
-        Row(children: [BloodBadge(d['blood_group'], size: 56), const SizedBox(width: 12), Expanded(child: Text(d['hospital'], style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))), UrgencyChip(d['urgency'])]),
-        const SizedBox(height: 10),
-        VerifiedChip(d['verification'] == 'verified'),
-        if (d['is_possible_duplicate'] == 1) const Padding(padding: EdgeInsets.only(top: 4), child: Text('⚠️ Possible duplicate request')),
-        const Divider(height: 28),
-        _row(Icons.person_outline, 'Patient', d['patient_name']),
-        _row(Icons.water_drop_outlined, 'Units', '${d['units_secured']} secured of ${d['units']}'),
-        _row(Icons.place_outlined, 'District', d['district']),
-        _row(Icons.event, 'Needed by', fmtDate(d['required_at'])),
-        _row(Icons.flag_outlined, 'Status', d['status'].toString().replaceAll('_', ' ')),
-        _row(Icons.account_circle_outlined, 'Requested by', d['requester_name']),
-        if ((d['details'] ?? '').toString().isNotEmpty) _row(Icons.notes, 'Details', d['details']),
-        if (d['contact_phone'] != null)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.phone_outlined),
-            title: Text('${d['contact_phone']}'),
-            trailing: const Icon(Icons.call, color: Colors.green),
-            onTap: () => launchUrl(Uri.parse('tel:${d['contact_phone']}')),
-          ),
-        if (d['latitude'] != null)
-          OutlinedButton.icon(
-            onPressed: () => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${d['latitude']},${d['longitude']}'), mode: LaunchMode.externalApplication),
-            icon: const Icon(Icons.map_outlined),
-            label: const Text('Open hospital location'),
-          ),
-        if (_progress != null) Card(child: ListTile(leading: const Icon(Icons.directions_walk, color: Colors.green), title: Text('Donor update: ${_progress!.replaceAll('_', ' ')}'))),
-        if (accepted.isNotEmpty) ...[
-          const Divider(height: 28),
-          const Text('Donors who accepted', style: TextStyle(fontWeight: FontWeight.w700)),
-          for (final a in accepted)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: BloodBadge(a['blood_group'], size: 40),
-              title: Text(a['name']),
-              subtitle: a['eta_minutes'] != null ? Text('~${a['eta_minutes']} min away') : null,
-              trailing: _mine && s.on('chat') ? IconButton(icon: const Icon(Icons.chat_bubble_outline), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(userId: a['user_id'], name: a['name'], requestId: widget.id)))) : null,
+      appBar: AppBar(
+        title: Text(context.tr('request.title', {'group': r['blood_group']})),
+        actions: [
+          if (menu.isNotEmpty)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert_rounded),
+              itemBuilder: (_) => menu,
+              onSelected: (v) => guard(context, switch (v) {
+                'squad' => _openSquad,
+                'cancel' => _cancel,
+                _ => _report,
+              }),
             ),
         ],
-        if (_mine && chain != null && (chain!['groups'] as List).isNotEmpty) ...[
-          const Divider(height: 28),
-          const Text('Emergency Donor Chain', style: TextStyle(fontWeight: FontWeight.w700)),
-          for (final g in chain!['groups'])
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: CircleAvatar(backgroundColor: brand, child: Text(g['group'], style: const TextStyle(color: Colors.white))),
-              title: Text('${g['notified']} donor(s) notified'),
-              subtitle: Text('${g['accepted'] ?? 0} accepted • ${g['pending'] ?? 0} waiting • ${g['skipped'] ?? 0} skipped'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: [
+            if (!closed && deadline != null)
+              Countdown(deadline: deadline)
+            else if (closed)
+              Notice(
+                icon: status == 'CANCELLED' ? Icons.cancel_outlined : Icons.check_circle_outline_rounded,
+                color: status == 'CANCELLED' ? p.muted : p.success,
+                text: context.statusLabel(status),
+              ),
+            const Gap(20),
+            Row(
+              children: [
+                BloodBadge(r['blood_group'], size: 56),
+                const Gap(14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${r['hospital']}', style: context.text.titleLarge),
+                      const Gap(2),
+                      Text(
+                        context.districtLabel(r['district']),
+                        style: context.text.bodyMedium?.copyWith(color: p.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          if (chain!['running'] == true) Text('Next group is contacted automatically if nobody responds in ${(chain!['wait_seconds'] / 60).round()} min.', style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
-        ],
-        if (_mine && ranked.isNotEmpty) ...[
-          const Divider(height: 28),
-          const Text('Best matches (by travel time & availability)', style: TextStyle(fontWeight: FontWeight.w700)),
-          for (final k in ranked)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: BloodBadge(k['blood_group'], size: 40),
-              title: Text(k['name']),
-              subtitle: Text('${k['eta_minutes'] ?? '?'} min • ${k['distance_km'] ?? '?'} km'),
-              trailing: Text('${k['score']}%', style: const TextStyle(fontWeight: FontWeight.w800, color: brand, fontSize: 16)),
+            const Gap(12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                UrgencyPill(r['urgency']),
+                VerifiedPill(r['verification'] == 'verified'),
+                if (r['is_possible_duplicate'] == 1)
+                  Pill(context.tr('request.possibleDuplicate'), color: p.warning, icon: Icons.content_copy_rounded),
+              ],
             ),
-          Text('Ranked by logistics only, not medical suitability.', style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
-        ],
-        const SizedBox(height: 16),
-        if (_mine && !closed) ..._requesterActions(d, s),
-        if (!_mine && !closed) ..._donorActions(d, s, iAccepted),
-        if (!_mine && s.on('community')) TextButton.icon(onPressed: () => _report(d), icon: const Icon(Icons.flag_outlined), label: const Text('Report this request')),
-        if (_mine && d['status'] == 'REQUEST_COMPLETED' && accepted.isNotEmpty && s.on('ratings')) ...[
-          const Divider(height: 28),
-          const Text('Rate your donor', style: TextStyle(fontWeight: FontWeight.w700)),
-          RatingWidget(targetType: 'donor', targetId: accepted.first['user_id']),
-        ],
-      ]),
+            const Gap(16),
+            SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(context.tr('request.unitsSecured'), style: TextStyle(color: p.muted)),
+                      ),
+                      Text(
+                        context.tr('request.unitsOf', {'a': secured, 'b': units}),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  const Gap(10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(value: units == 0 ? 0 : (secured / units).clamp(0, 1), minHeight: 8),
+                  ),
+                ],
+              ),
+            ),
+            const Gap(12),
+            SurfaceCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Column(
+                children: [
+                  InfoRow(
+                    icon: Icons.person_outline_rounded,
+                    label: context.tr('field.patient'),
+                    value: '${r['patient_name']}',
+                  ),
+                  InfoRow(
+                    icon: Icons.event_rounded,
+                    label: context.tr('field.neededBy'),
+                    value: fmtDateTime(context, r['required_at']),
+                  ),
+                  InfoRow(
+                    icon: Icons.flag_outlined,
+                    label: context.tr('field.status'),
+                    value: context.statusLabel(status),
+                  ),
+                  InfoRow(
+                    icon: Icons.account_circle_outlined,
+                    label: context.tr('field.requestedBy'),
+                    value: '${r['requester_name']}',
+                  ),
+                  if (r['contact_phone'] != null)
+                    InfoRow(
+                      icon: Icons.phone_outlined,
+                      label: context.tr('field.contact'),
+                      value: '${r['contact_phone']}',
+                      trailing: Icon(Icons.call_rounded, color: p.success),
+                      onTap: () => launchUrl(Uri.parse('tel:${r['contact_phone']}')),
+                    ),
+                  if (details.isNotEmpty)
+                    InfoRow(icon: Icons.notes_rounded, label: context.tr('field.details'), value: details),
+                ],
+              ),
+            ),
+            if (r['latitude'] != null) ...[
+              const Gap(12),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.map_outlined),
+                label: Text(context.tr('request.openMap')),
+                onPressed: () => launchUrl(
+                  Uri.parse('https://www.google.com/maps/search/?api=1&query=${r['latitude']},${r['longitude']}'),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+            ],
+            if (_donorProgress != null) ...[
+              const Gap(12),
+              Notice(
+                icon: Icons.directions_run_rounded,
+                color: p.success,
+                text: context.tr('request.donorProgress', {'p': context.tr('progress.$_donorProgress')}),
+              ),
+            ],
+            if (accepted.isNotEmpty) ...[
+              SectionTitle(context.tr('request.acceptedDonors')),
+              SurfaceCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    for (final a in accepted)
+                      ListTile(
+                        leading: BloodBadge(a['blood_group'], size: 40),
+                        title: Text('${a['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: a['eta_minutes'] == null
+                            ? null
+                            : Text(context.tr('match.minutesAway', {'m': a['eta_minutes']})),
+                        trailing: _mine && _session.on('chat')
+                            ? IconButton(
+                                tooltip: context.tr('chat.message'),
+                                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                                onPressed: () => _openChat((a['user_id'] as num).toInt(), a['name']),
+                              )
+                            : null,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (_mine && groups.isNotEmpty) ...[
+              SectionTitle(context.tr('chain.title')),
+              SurfaceCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final g in groups) _ChainRow(g),
+                    if (_chain?['running'] == true)
+                      Text(
+                        context.tr('chain.nextHint', {'m': ((_chain?['wait_seconds'] as num? ?? 600) / 60).round()}),
+                        style: context.text.bodySmall?.copyWith(color: p.muted),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (_mine && _ranked.isNotEmpty) ...[
+              SectionTitle(context.tr('match.title')),
+              SurfaceCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    for (final k in _ranked)
+                      ListTile(
+                        leading: BloodBadge(k['blood_group'], size: 40),
+                        title: Text('${k['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          k['eta_minutes'] == null
+                              ? context.tr('match.noLocation')
+                              : context.tr('match.eta', {'m': k['eta_minutes'], 'km': k['distance_km']}),
+                        ),
+                        trailing: Text(
+                          '${context.digits(k['score'])}%',
+                          style: TextStyle(fontWeight: FontWeight.w800, color: context.colors.primary, fontSize: 16),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                child: Text(context.tr('match.note'), style: context.text.bodySmall?.copyWith(color: p.muted)),
+              ),
+            ],
+            if (!_mine && iAccepted && !closed) ...[
+              SectionTitle(context.tr('request.updateRequester')),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final step in ['preparing', 'on_the_way', 'arrived'])
+                    ChoiceChip(
+                      label: Text(context.tr('progress.$step')),
+                      selected: _myProgress == step,
+                      onSelected: (_) => guard(context, () => _setProgress(step)),
+                    ),
+                ],
+              ),
+            ],
+            if (_mine && status == 'REQUEST_COMPLETED' && accepted.isNotEmpty && _session.on('ratings')) ...[
+              SectionTitle(context.tr('rating.rateDonor')),
+              SurfaceCard(
+                child: RatingWidget(targetType: 'donor', targetId: (accepted.first['user_id'] as num).toInt()),
+              ),
+            ],
+            if (!_mine && !closed && !iAccepted) ...[
+              const Gap(20),
+              Text(
+                context.tr('request.cantDonateHint'),
+                textAlign: TextAlign.center,
+                style: context.text.bodySmall?.copyWith(color: p.muted),
+              ),
+            ],
+          ],
+        ),
+      ),
+      bottomNavigationBar: closed ? null : _actions(r, status, iAccepted),
     );
   }
 
-  Widget _row(IconData i, String k, String v) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(i, size: 20, color: Colors.grey.shade600), const SizedBox(width: 10), SizedBox(width: 96, child: Text(k, style: TextStyle(color: Colors.grey.shade600))), Expanded(child: Text(v))]),
-      );
-
-  List<Widget> _requesterActions(Map d, Session s) {
-    final st = d['status'] as String;
-    final next = {'DONOR_ACCEPTED': ['DONOR_ON_WAY', 'Donor is on the way'], 'DONOR_ON_WAY': ['DONATION_COMPLETED', 'Donation completed'], 'DONATION_COMPLETED': ['REQUEST_COMPLETED', 'Close request']}[st];
-    return [
-      if (s.on('emergencyChain') && ['OPEN', 'MATCHING'].contains(st) && chain?['running'] != true && (chain?['groups'] as List?)?.isEmpty != false)
-        FilledButton.icon(onPressed: () => _act(() => Api.instance.post('/chain/${widget.id}/start'), 'Contacting donors'), icon: const Icon(Icons.bolt), label: const Text('Start Emergency Donor Chain')),
-      if (next != null) ...[
-        const SizedBox(height: 8),
-        FilledButton(onPressed: () => _act(() => Api.instance.post('/requests/${widget.id}/status', {'status': next[0]}), 'Updated'), child: Text(next[1])),
-      ],
-      if (s.on('squads')) ...[const SizedBox(height: 8), OutlinedButton.icon(onPressed: _squad, icon: const Icon(Icons.groups_outlined), label: const Text('Emergency Squad'))],
-      const SizedBox(height: 8),
-      OutlinedButton(onPressed: () => _act(() => Api.instance.delete('/requests/${widget.id}'), 'Request cancelled'), child: const Text('Cancel request')),
-    ];
-  }
-
-  List<Widget> _donorActions(Map d, Session s, bool iAccepted) {
-    if (iAccepted) {
-      return [
-        const Text('You accepted this request. Update the requester:', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
-          for (final p in ['preparing', 'on_the_way', 'arrived'])
-            ActionChip(label: Text(p.replaceAll('_', ' ')), onPressed: () => _act(() => Api.instance.post('/requests/${widget.id}/donor-progress', {'progress': p}), 'Requester notified')),
-        ]),
-        if (s.on('chat')) TextButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(userId: d['requester_id'], name: d['requester_name'], requestId: widget.id))), icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message requester')),
-      ];
-    }
-    return [
-      FilledButton.icon(onPressed: () => _act(() => Api.instance.post('/requests/${widget.id}/accept'), 'Thank you! The requester has been notified'), icon: const Icon(Icons.favorite), label: const Text("I can donate")),
-      const SizedBox(height: 8),
-      OutlinedButton(onPressed: () => _act(() => Api.instance.post('/requests/${widget.id}/decline'), 'Response recorded'), child: const Text("Can't donate")),
-      if (s.on('squads')) TextButton.icon(onPressed: _squad, icon: const Icon(Icons.groups_outlined), label: const Text('Join / view squad')),
-      if (s.on('chat')) TextButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(userId: d['requester_id'], name: d['requester_name'], requestId: widget.id))), icon: const Icon(Icons.chat_bubble_outline), label: const Text('Message requester')),
-      Text("Can't donate? You can still help: share this request.", style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
-    ];
-  }
-
-  Future<void> _squad() async {
-    try {
-      var sq = await Api.instance.get('/squads/by-request/${widget.id}');
-      if (sq == null && _mine) sq = await Api.instance.post('/squads', {'request_id': widget.id});
-      if (sq == null) {
-        if (mounted) toast(context, 'No squad yet for this request');
-        return;
+  Widget? _actions(Map r, String status, bool iAccepted) {
+    if (_mine) {
+      const next = {
+        'DONOR_ACCEPTED': 'DONOR_ON_WAY',
+        'DONOR_ON_WAY': 'DONATION_COMPLETED',
+        'DONATION_COMPLETED': 'REQUEST_COMPLETED',
+      };
+      final to = next[status];
+      if (to != null) {
+        return BottomBar(
+          child: AsyncButton(
+            label: context.tr('next.$to'),
+            onPressed: () => _post('/requests/${widget.id}/status', body: {'status': to}, done: 'common.updated'),
+          ),
+        );
       }
-      if (!mounted) return;
-      await showModalBottomSheet(context: context, builder: (_) => SquadSheet(squad: Map.from(sq), mine: _mine));
-      _load();
-    } catch (e) {
-      if (mounted) toast(context, '$e', error: true);
+      final groups = _chain?['groups'] as List?;
+      final chainIdle =
+          _session.on('emergencyChain') &&
+          ['OPEN', 'MATCHING'].contains(status) &&
+          _chain?['running'] != true &&
+          (groups == null || groups.isEmpty);
+      if (chainIdle) {
+        return BottomBar(
+          child: AsyncButton(
+            icon: Icons.bolt_rounded,
+            label: context.tr('chain.start'),
+            onPressed: () => _post('/chain/${widget.id}/start', done: 'chain.started'),
+          ),
+        );
+      }
+      return null;
     }
-  }
-
-  Future<void> _report(Map d) async {
-    final reason = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Report request'),
-        content: TextField(controller: reason, decoration: const InputDecoration(hintText: 'Why is this suspicious?')),
-        actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Report'))],
+    if (iAccepted) {
+      if (!_session.on('chat')) return null;
+      return BottomBar(
+        child: AsyncButton(
+          outlined: true,
+          icon: Icons.chat_bubble_outline_rounded,
+          label: context.tr('request.messageRequester'),
+          onPressed: () async => _openChat((r['requester_id'] as num).toInt(), r['requester_name']),
+        ),
+      );
+    }
+    return BottomBar(
+      child: Row(
+        children: [
+          Expanded(
+            child: AsyncButton(
+              outlined: true,
+              label: context.tr('request.cantDonate'),
+              onPressed: () => _post('/requests/${widget.id}/decline', done: 'request.responseSaved'),
+            ),
+          ),
+          const Gap(12),
+          Expanded(
+            child: AsyncButton(
+              icon: Icons.favorite_rounded,
+              label: context.tr('request.canDonate'),
+              onPressed: () => _post('/requests/${widget.id}/accept', done: 'request.thanks'),
+            ),
+          ),
+        ],
       ),
     );
-    if (ok == true && reason.text.trim().isNotEmpty) {
-      await _act(() => Api.instance.post('/community/report', {'target_type': 'request', 'target_id': widget.id, 'reason': reason.text}), 'Thanks, our team will review it');
-    }
+  }
+}
+
+class _ChainRow extends StatelessWidget {
+  final Map g;
+  const _ChainRow(this.g);
+
+  @override
+  Widget build(BuildContext context) {
+    final accepted = (g['accepted'] as num?)?.toInt() ?? 0;
+    final color = accepted > 0 ? context.palette.success : context.colors.primary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              '${g['group']}',
+              style: TextStyle(color: color, fontWeight: FontWeight.w800),
+            ),
+          ),
+          const Gap(12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.tr('chain.notified', {'n': g['notified']}),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  context.tr('chain.stats', {'a': accepted, 'p': g['pending'] ?? 0, 's': g['skipped'] ?? 0}),
+                  style: context.text.bodySmall?.copyWith(color: context.palette.muted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
 class SquadSheet extends StatefulWidget {
   final Map squad;
-  final bool mine;
-  const SquadSheet({super.key, required this.squad, required this.mine});
+  const SquadSheet({super.key, required this.squad});
+
   @override
   State<SquadSheet> createState() => _SquadSheetState();
 }
 
 class _SquadSheetState extends State<SquadSheet> {
-  late Map sq = widget.squad;
-  bool get _in => (sq['members'] as List).any((m) => m['user_id'] == context.read<Session>().userId);
+  late Map _squad = widget.squad;
 
   @override
   Widget build(BuildContext context) {
-    final members = List<Map>.from(sq['members']);
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(sq['name'], style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        Text('👤 ${sq['donors_joined']} donors joined   🩸 ${sq['units_secured']} units secured   ⏳ ${sq['units_remaining']} remaining'),
-        const Divider(height: 24),
-        for (final m in members) ListTile(dense: true, leading: const Icon(Icons.person_outline), title: Text(m['name']), trailing: Text(m['role'])),
-        const SizedBox(height: 8),
-        if (!_in)
-          FilledButton(
-            onPressed: () async {
-              final r = await Api.instance.post('/squads/${sq['squad_id']}/join', {'role': 'donor'});
-              setState(() => sq = Map.from(r));
-            },
-            child: const Text('Join squad'),
-          ),
-      ]),
+    final session = context.read<Session>();
+    final members = List<Map>.from(_squad['members'] as List? ?? const []);
+    final joined = members.any((m) => m['user_id'] == session.userId);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${_squad['name']}', style: context.text.titleLarge),
+            const Gap(4),
+            Text(context.tr('squad.subtitle'), style: context.text.bodyMedium?.copyWith(color: context.palette.muted)),
+            const Gap(20),
+            Row(
+              children: [
+                Expanded(
+                  child: StatTile(value: context.digits(_squad['donors_joined']), label: context.tr('squad.donors')),
+                ),
+                Expanded(
+                  child: StatTile(value: context.digits(_squad['units_secured']), label: context.tr('squad.secured')),
+                ),
+                Expanded(
+                  child: StatTile(
+                    value: context.digits(_squad['units_remaining']),
+                    label: context.tr('squad.remaining'),
+                  ),
+                ),
+              ],
+            ),
+            const Gap(16),
+            const Divider(),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final m in members)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Avatar(m['name'], size: 36),
+                      title: Text('${m['name']}'),
+                      trailing: Pill(context.tr('squad.role.${m['role']}'), color: context.palette.muted),
+                    ),
+                ],
+              ),
+            ),
+            if (!joined) ...[
+              const Gap(12),
+              AsyncButton(
+                label: context.tr('squad.join'),
+                onPressed: () async {
+                  final r = await Api.instance.post('/squads/${_squad['squad_id']}/join', {'role': 'donor'});
+                  if (mounted) setState(() => _squad = Map.from(r as Map));
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

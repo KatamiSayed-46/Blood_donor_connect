@@ -11,19 +11,37 @@ router.get('/donors', requireAuth, async (req, res) => {
   const q = req.query;
   const where = ['u.is_suspended=0'];
   const params = [];
-  if (q.bloodGroup) { where.push('d.blood_group=?'); params.push(q.bloodGroup); }
-  if (q.district) { where.push('d.district=?'); params.push(q.district); }
-  if (q.area) { where.push('d.area LIKE ?'); params.push(`%${q.area}%`); }
+  if (q.bloodGroup) {
+    where.push('d.blood_group=?');
+    params.push(q.bloodGroup);
+  }
+  if (q.district) {
+    where.push('d.district=?');
+    params.push(q.district);
+  }
+  if (q.area) {
+    where.push('d.area LIKE ?');
+    params.push(`%${q.area}%`);
+  }
   if (q.available === '1') where.push('d.is_available=1');
-  if (q.notDonatedSince) { where.push('(d.last_donation_date IS NULL OR d.last_donation_date<=?)'); params.push(q.notDonatedSince); }
+  if (q.notDonatedSince) {
+    where.push('(d.last_donation_date IS NULL OR d.last_donation_date<=?)');
+    params.push(q.notDonatedSince);
+  }
 
   const hasGeo = q.lat && q.lng;
   const dist = hasGeo ? distanceSql('d') : 'NULL';
   const geoParams = hasGeo ? [Number(q.lat), Number(q.lng), Number(q.lat)] : [];
   let having = '';
   const havingParams = [];
-  if (hasGeo && q.maxKm) { having += ' AND distance_km<=?'; havingParams.push(Number(q.maxKm)); }
-  if (q.minRating) { having += ' AND (rating>=?)'; havingParams.push(Number(q.minRating)); }
+  if (hasGeo && q.maxKm) {
+    having += ' AND distance_km<=?';
+    havingParams.push(Number(q.maxKm));
+  }
+  if (q.minRating) {
+    having += ' AND (rating>=?)';
+    havingParams.push(Number(q.minRating));
+  }
 
   const base = `
     SELECT d.donor_id,d.user_id,d.blood_group,d.district,d.area,d.is_available,d.last_donation_date,
@@ -39,7 +57,10 @@ router.get('/donors', requireAuth, async (req, res) => {
   const order = hasGeo ? 'ORDER BY distance_km IS NULL, distance_km ASC' : 'ORDER BY is_available DESC, name ASC';
   const [rows] = await db.query(`${inner} ${order} LIMIT ? OFFSET ?`, [...allParams, limit, offset]);
   res.json({
-    page, limit, total, pages: Math.ceil(total / limit),
+    page,
+    limit,
+    total,
+    pages: Math.ceil(total / limit),
     data: rows.map((r) => ({ ...r, distance_km: r.distance_km == null ? null : Math.round(r.distance_km * 10) / 10 })),
   });
 });

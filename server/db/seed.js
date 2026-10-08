@@ -8,11 +8,21 @@ const db = require('../src/core/db');
 const districts = ['Chittagong', 'Dhaka', 'Sylhet', 'Rajshahi', 'Khulna'];
 const groups = ['O+', 'A+', 'B+', 'O-', 'AB+'];
 // Chittagong-area coordinates, slightly offset per donor
-const coords = [[22.3569, 91.7832], [22.3475, 91.8123], [22.3384, 91.8317], [22.3700, 91.7500], [22.3900, 91.8200]];
+const coords = [
+  [22.3569, 91.7832],
+  [22.3475, 91.8123],
+  [22.3384, 91.8317],
+  [22.37, 91.75],
+  [22.39, 91.82],
+];
 
 (async () => {
   const sql = fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf8').replace(/^--.*$/gm, '');
-  for (const stmt of sql.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await db.query(stmt);
+  for (const stmt of sql
+    .split(/;\s*\n/)
+    .map((s) => s.trim())
+    .filter(Boolean))
+    await db.query(stmt);
   const adminHash = await bcrypt.hash('admin123', 10);
   const userHash = await bcrypt.hash('password123', 10);
   await db.query(
@@ -20,9 +30,10 @@ const coords = [[22.3569, 91.7832], [22.3475, 91.8123], [22.3384, 91.8317], [22.
     [adminHash]
   );
   for (let i = 0; i < 5; i++) {
-    await db.query('INSERT IGNORE INTO users (name,username,email,phone,password_hash,email_verified,phone_verified) VALUES (?,?,?,?,?,1,1)', [
-      `Demo Donor ${i + 1}`, `donor${i + 1}`, `donor${i + 1}@bdc.test`, `0180000000${i + 1}`, userHash,
-    ]);
+    await db.query(
+      'INSERT IGNORE INTO users (name,username,email,phone,password_hash,email_verified,phone_verified) VALUES (?,?,?,?,?,1,1)',
+      [`Demo Donor ${i + 1}`, `donor${i + 1}`, `donor${i + 1}@bdc.test`, `0180000000${i + 1}`, userHash]
+    );
     const [[u]] = await db.query('SELECT user_id FROM users WHERE username=?', [`donor${i + 1}`]);
     await db.query(
       `INSERT IGNORE INTO donor_profiles (user_id,blood_group,district,area,latitude,longitude,is_available,usual_active_hour) VALUES (?,?,?,?,?,?,1,?)`,
@@ -31,4 +42,7 @@ const coords = [[22.3569, 91.7832], [22.3475, 91.8123], [22.3384, 91.8317], [22.
   }
   console.log('Seeded. Admin: admin/admin123, donors: donor1..5/password123');
   process.exit(0);
-})().catch((e) => { console.error(e); process.exit(1); });
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

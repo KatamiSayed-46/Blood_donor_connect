@@ -26,6 +26,18 @@ async function connect() {
   await conn.query(`CREATE DATABASE IF NOT EXISTS \`${db}\``);
   await conn.query(`USE \`${db}\``);
   await conn.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+  // Columns added after the first release (ignored when they already exist)
+  const alters = [
+    'ALTER TABLE awareness_content ADD COLUMN title_bn VARCHAR(200) NULL AFTER title',
+    'ALTER TABLE awareness_content ADD COLUMN body_bn TEXT NULL AFTER body',
+  ];
+  for (const sql of alters) {
+    try {
+      await conn.query(sql);
+    } catch (e) {
+      if (e.code !== 'ER_DUP_FIELDNAME') throw e;
+    }
+  }
   console.log('Schema applied.');
   if (process.argv.includes('--seed')) {
     await conn.query(fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf8'));

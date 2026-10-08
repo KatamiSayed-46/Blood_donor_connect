@@ -12,19 +12,53 @@ async function call(method, path, body, token) {
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${JSON.stringify(j)}`);
   return j;
 }
-const ok = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); if (!cond) process.exitCode = 1; };
+const ok = (name, cond) => {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`);
+  if (!cond) process.exitCode = 1;
+};
 
 (async () => {
-  const a = await call('POST', '/auth/register', { name: 'Req', username: `req${suffix}`, email: `r${suffix}@x.com`, phone: `017${suffix}1`, password: 'secret1' });
-  const b = await call('POST', '/auth/register', { name: 'Don', username: `don${suffix}`, email: `d${suffix}@x.com`, phone: `017${suffix}2`, password: 'secret1' });
+  const a = await call('POST', '/auth/register', {
+    name: 'Req',
+    username: `req${suffix}`,
+    email: `r${suffix}@x.com`,
+    phone: `017${suffix}1`,
+    password: 'secret1',
+  });
+  const b = await call('POST', '/auth/register', {
+    name: 'Don',
+    username: `don${suffix}`,
+    email: `d${suffix}@x.com`,
+    phone: `017${suffix}2`,
+    password: 'secret1',
+  });
   await call('POST', '/auth/verify', { channel: 'phone', code: a.dev_phone_code }, a.token);
   ok('phone verification', true);
 
-  await call('PUT', '/donors/me', { blood_group: 'O+', district: 'Chittagong', area: 'GEC', latitude: 22.36, longitude: 91.82 }, b.token);
-  const s = await call('GET', '/search/donors?bloodGroup=O%2B&district=Chittagong&lat=22.34&lng=91.83&maxKm=10&limit=5', null, a.token);
+  await call(
+    'PUT',
+    '/donors/me',
+    { blood_group: 'O+', district: 'Chittagong', area: 'GEC', latitude: 22.36, longitude: 91.82 },
+    b.token
+  );
+  const s = await call(
+    'GET',
+    '/search/donors?bloodGroup=O%2B&district=Chittagong&lat=22.34&lng=91.83&maxKm=10&limit=5',
+    null,
+    a.token
+  );
   ok('donor search with distance', s.total >= 1 && s.data[0].distance_km != null);
 
-  const body = { patient_name: 'P', blood_group: 'O+', units: 1, hospital: 'CMCH', district: 'Chittagong', required_at: new Date(Date.now() + 7200e3).toISOString().slice(0, 19).replace('T', ' '), urgency: 'urgent', contact_phone: '01711111111' };
+  const body = {
+    patient_name: 'P',
+    blood_group: 'O+',
+    units: 1,
+    hospital: 'CMCH',
+    district: 'Chittagong',
+    required_at: new Date(Date.now() + 7200e3).toISOString().slice(0, 19).replace('T', ' '),
+    urgency: 'urgent',
+    contact_phone: '01711111111',
+  };
   const r1 = await call('POST', '/requests', body, a.token);
   ok('request created, verified badge', r1.verification === 'verified');
   const r2 = await call('POST', '/requests', body, a.token);
@@ -44,4 +78,7 @@ const ok = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}`); 
   const dd = await call('GET', '/donors/me', null, b.token);
   ok('reliability computed', dd.accepted_requests === 1);
   console.log('done');
-})().catch((e) => { console.error('ERROR', e.message); process.exit(1); });
+})().catch((e) => {
+  console.error('ERROR', e.message);
+  process.exit(1);
+});
