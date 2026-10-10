@@ -144,6 +144,23 @@ if [ -n "$major" ] && { [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor"
   fail 'Flutter 3.35 or newer is needed. Run "flutter upgrade", or use: ./start-demo.sh --apk app-debug.apk'
 fi
 
+# The Android build (Gradle 8.12) runs on Java 17-23. A newer Java such as 25 fails immediately,
+# so point Flutter at an installed JDK 17 or 21 when needed.
+step 'Checking Java for the Android build'
+java_major=$(flutter doctor -v 2>/dev/null | sed -n 's/.*Java version.*(build \([0-9]*\).*/\1/p' | head -1)
+info "Flutter uses Java ${java_major:-unknown}"
+if [ -n "$java_major" ] && { [ "$java_major" -lt 17 ] || [ "$java_major" -gt 23 ]; }; then
+  JDK=""
+  for d in /usr/lib/jvm/java-17-openjdk* /usr/lib/jvm/temurin-17* /usr/lib/jvm/java-21-openjdk* /usr/lib/jvm/temurin-21*; do
+    if [ -x "$d/bin/java" ]; then JDK="$d"; break; fi
+  done
+  if [ -z "$JDK" ]; then
+    fail "Java $java_major can't build this app (needs 17-23). Install JDK 17:  sudo apt install openjdk-17-jdk   then run this script again. Or skip the build: ./start-demo.sh --apk ../app-debug.apk"
+  fi
+  info "Switching Flutter to $JDK"
+  flutter config --jdk-dir="$JDK" >/dev/null || fail "Could not set the JDK. Run: flutter config --jdk-dir=$JDK"
+fi
+
 step 'Building and running the app (first build takes 5-15 minutes)'
 info 'Keys while running: r = hot reload, R = restart, q = quit'
 cd "$ROOT/mobile"
