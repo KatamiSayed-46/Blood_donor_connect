@@ -4,18 +4,22 @@ Flutter mobile app + Node.js/Express/MySQL/Socket.IO backend. Modules are contro
 
 ## Run a demo on any computer (easiest)
 
-Needs only **Docker Desktop** and **Flutter 3.35+** (with the Android SDK). No Node.js or MySQL install.
+Needs only **Docker** (with Compose) and **Flutter 3.35+** (with the Android SDK). No Node.js or MySQL install. Works on Linux, macOS and Windows.
 
-1. Start Docker Desktop and wait for "Engine running".
+1. Make sure Docker is running (Linux: `sudo systemctl start docker`; Windows: open Docker Desktop).
 2. Connect the Android phone by USB with **USB debugging** on, and tap "Allow" on the phone.
-3. Double-click **`start-demo.bat`** (or run `.\start-demo.ps1`).
+3. Run the start script from the project folder:
+   - **Linux / macOS:** `./start-demo.sh`
+   - **Windows:** double-click `start-demo.bat`
 
 The script starts MySQL and the API in Docker, loads demo data, forwards port 4000 to the phone and runs the app.
 The first run downloads Docker images and builds the app, which takes 10-20 minutes; later runs take about a minute.
 
-- No time to build? `start-demo.bat -Apk app-debug.apk` installs a prebuilt APK instead.
-- Only the backend: `start-demo.bat -BackendOnly`
-- Stop: double-click **`stop-demo.bat`** (data is kept).
+| | Linux / macOS | Windows |
+|---|---|---|
+| Install a prebuilt APK instead of building | `./start-demo.sh --apk app-debug.apk` | `start-demo.bat -Apk app-debug.apk` |
+| Start only the backend | `./start-demo.sh --backend-only` | `start-demo.bat -BackendOnly` |
+| Stop (data is kept) | `./stop-demo.sh` | `stop-demo.bat` |
 - Show/hide modules: edit `server/modules.json`, then `docker compose restart api` and reopen the app.
 - Logins: `donor1` / `password123` (donor), `admin` / `admin123` (admin, can open reports).
 
