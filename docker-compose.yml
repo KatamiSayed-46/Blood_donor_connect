@@ -1,25 +1,31 @@
 services:
   db:
     image: mysql:8.4
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: blood_donor
     ports:
-      - "3306:3306"
+      # Set DB_HOST_PORT=3307 if another MySQL (e.g. XAMPP) already uses 3306
+      - "${DB_HOST_PORT:-3306}:3306"
     volumes:
       - dbdata:/var/lib/mysql
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
       interval: 5s
-      retries: 20
+      retries: 30
 
   api:
     build: ./server
+    restart: unless-stopped
     env_file: ./server/.env.example
     environment:
       DB_HOST: db
     ports:
       - "4000:4000"
+    volumes:
+      # Edit server/modules.json, then `docker compose restart api` to show/hide modules
+      - ./server/modules.json:/app/modules.json:ro
     depends_on:
       db:
         condition: service_healthy
