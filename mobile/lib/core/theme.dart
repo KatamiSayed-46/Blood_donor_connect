@@ -109,12 +109,23 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
     borderSide: BorderSide(color: c, width: w),
   );
 
+  // Explicit styles in component themes replace (not merge with) the text theme, so they need the family too.
+  final family = bangla ? 'HindSiliguri' : 'Poppins';
+  final fallback = bangla ? const ['Poppins'] : const ['HindSiliguri'];
+  TextStyle font({Color? color, double? fontSize, FontWeight? fontWeight}) => TextStyle(
+    fontFamily: family,
+    fontFamilyFallback: fallback,
+    color: color,
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+  );
+
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
-    fontFamily: bangla ? 'HindSiliguri' : 'Poppins',
-    fontFamilyFallback: bangla ? const ['Poppins'] : const ['HindSiliguri'],
+    fontFamily: family,
+    fontFamilyFallback: fallback,
   );
   final textTheme = base.textTheme
       .apply(bodyColor: onSurface, displayColor: onSurface)
@@ -158,8 +169,8 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
       focusedBorder: border(accent, 1.5),
       errorBorder: border(p.danger),
       focusedErrorBorder: border(p.danger, 1.5),
-      labelStyle: TextStyle(color: p.muted),
-      hintStyle: TextStyle(color: p.muted),
+      labelStyle: font(color: p.muted),
+      hintStyle: font(color: p.muted),
       prefixIconColor: p.muted,
       suffixIconColor: p.muted,
     ),
@@ -167,7 +178,7 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 52),
         shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        textStyle: font(fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -176,11 +187,11 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
         foregroundColor: onSurface,
         side: BorderSide(color: p.border),
         shape: RoundedRectangleBorder(borderRadius: radius),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        textStyle: font(fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(textStyle: const TextStyle(fontWeight: FontWeight.w600)),
+      style: TextButton.styleFrom(textStyle: font(fontWeight: FontWeight.w600)),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
@@ -190,7 +201,7 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
           (s) => s.contains(WidgetState.selected) ? accent.withValues(alpha: .12) : surface,
         ),
         foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : onSurface),
-        textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w600)),
+        textStyle: WidgetStatePropertyAll(font(fontWeight: FontWeight.w600)),
       ),
     ),
     chipTheme: ChipThemeData(
@@ -199,8 +210,8 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
       side: BorderSide(color: p.border),
       shape: const StadiumBorder(),
       showCheckmark: false,
-      labelStyle: TextStyle(color: onSurface, fontWeight: FontWeight.w500),
-      secondaryLabelStyle: TextStyle(color: accent, fontWeight: FontWeight.w600),
+      labelStyle: font(color: onSurface, fontWeight: FontWeight.w500),
+      secondaryLabelStyle: font(color: accent, fontWeight: FontWeight.w600),
       padding: const EdgeInsets.symmetric(horizontal: 8),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -210,7 +221,7 @@ ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
       elevation: 0,
       height: 68,
       labelTextStyle: WidgetStateProperty.resolveWith(
-        (s) => TextStyle(
+        (s) => font(
           fontSize: 12,
           fontWeight: s.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
           color: s.contains(WidgetState.selected) ? onSurface : p.muted,
