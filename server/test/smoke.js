@@ -22,28 +22,28 @@ const ok = (name, cond) => {
     name: 'Req',
     username: `req${suffix}`,
     email: `r${suffix}@x.com`,
-    phone: `017${suffix}1`,
+    phone: `017${suffix}11`,
     password: 'secret1',
   });
   const b = await call('POST', '/auth/register', {
     name: 'Don',
     username: `don${suffix}`,
     email: `d${suffix}@x.com`,
-    phone: `017${suffix}2`,
+    phone: `017${suffix}22`,
     password: 'secret1',
   });
-  await call('POST', '/auth/verify', { channel: 'phone', code: a.dev_phone_code }, a.token);
+  await call('POST', '/auth/verify', { channel: 'phone', code: a.otp.phone.dev_code }, a.token);
   ok('phone verification', true);
 
   await call(
     'PUT',
     '/donors/me',
-    { blood_group: 'O+', district: 'Chittagong', area: 'GEC', latitude: 22.36, longitude: 91.82 },
+    { blood_group: 'O+', district: 'Chattogram', area: 'GEC', latitude: 22.36, longitude: 91.82 },
     b.token
   );
   const s = await call(
     'GET',
-    '/search/donors?bloodGroup=O%2B&district=Chittagong&lat=22.34&lng=91.83&maxKm=10&limit=5',
+    '/search/donors?bloodGroup=O%2B&district=Chattogram&lat=22.34&lng=91.83&maxKm=10&limit=5',
     null,
     a.token
   );
@@ -54,7 +54,7 @@ const ok = (name, cond) => {
     blood_group: 'O+',
     units: 1,
     hospital: 'CMCH',
-    district: 'Chittagong',
+    district: 'Chattogram',
     required_at: new Date(Date.now() + 7200e3).toISOString().slice(0, 19).replace('T', ' '),
     urgency: 'urgent',
     contact_phone: '01711111111',

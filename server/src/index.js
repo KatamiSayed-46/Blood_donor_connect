@@ -58,6 +58,8 @@ loaded.forEach((m) => m.init && m.init(app));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, _req, res, _next) => {
+  // Expected errors (validation, OTP limits...) carry a user-facing message and extra fields such as retry_after
+  if (err.isAppError) return res.status(err.status).json({ error: err.message, ...err.extra });
   // Malformed JSON / oversized bodies come from body-parser with a 4xx status
   if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Invalid request' });
   console.error(err);

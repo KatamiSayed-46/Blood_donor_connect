@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
+import '../../core/bd_locations.dart';
+import '../../core/location_pickers.dart';
 import '../../core/constants.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
@@ -198,7 +200,22 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   final _hospital = TextEditingController();
   final _phone = TextEditingController();
   final _details = TextEditingController();
-  String _group = 'O+', _district = 'Chittagong', _urgency = 'normal';
+  String _group = 'O+', _district = '', _urgency = 'normal';
+  bool _submitted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Start with the user's own district from their donor profile, if any.
+    Api.instance
+        .get('/donors/me')
+        .then((d) {
+          final district = d is Map ? findDistrict(d['district'] as String?)?.en : null;
+          if (mounted && district != null && _district.isEmpty) setState(() => _district = district);
+        })
+        .catchError((_) {});
+  }
+
   int _units = 1;
   DateTime _when = DateTime.now().add(const Duration(hours: 6));
 
@@ -242,7 +259,12 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   };
 
   Future<void> _submit() async {
+    setState(() => _submitted = true);
     if (!_form.currentState!.validate()) return;
+    if (_district.isEmpty) {
+      toast(context, context.tr('location.chooseDistrict'), error: true);
+      return;
+    }
     if (_when.isBefore(DateTime.now())) {
       toast(context, context.tr('request.pastTime'), error: true);
       return;
@@ -361,11 +383,10 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
               validator: required,
             ),
             const Gap(12),
-            DropdownButtonFormField<String>(
-              initialValue: _district,
-              decoration: InputDecoration(labelText: context.tr('field.district')),
-              items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(context.districtLabel(d)))],
-              onChanged: (v) => _district = v ?? _district,
+            DistrictField(
+              value: _district,
+              errorText: _submitted && _district.isEmpty ? context.tr('location.chooseDistrict') : null,
+              onChanged: (v) => setState(() => _district = v),
             ),
             SectionTitle(context.tr('request.sectionWhen')),
             PickerField(

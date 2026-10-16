@@ -7,6 +7,7 @@ import '../../core/i18n.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import 'otp_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -86,7 +87,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const Gap(4),
                     AsyncButton(label: context.tr('auth.login'), onPressed: _login),
-                    const Gap(12),
+                    const Gap(8),
+                    TextButton.icon(
+                      onPressed: () => push(context, const OtpLoginScreen()),
+                      icon: const Icon(Icons.password_rounded, size: 18),
+                      label: Text(context.tr('otp.loginWithCode')),
+                    ),
+                    const Gap(8),
                     OutlinedButton(
                       onPressed: () => push(context, const RegisterScreen()),
                       child: Text(context.tr('auth.createAccount')),
@@ -183,13 +190,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
     await session.loginWith(res);
     navigator.popUntil((r) => r.isFirst);
-    navigator.push(
-      MaterialPageRoute(
-        builder: (_) => VerifyScreen(
-          devCodes: {'email': res['dev_email_code'] as String?, 'phone': res['dev_phone_code'] as String?},
-        ),
-      ),
-    );
+    navigator.push(MaterialPageRoute(builder: (_) => VerifyScreen(otp: Map.from(res['otp'] as Map? ?? const {}))));
   }
 
   Widget? _usernameSuffix(BuildContext context) => switch (_availability) {
@@ -281,9 +282,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 }
 
 /// Gmail-style two-step verification: email code first, then phone code.
+/// [otp] is the server's `otp` object: {email: {sent_to, dev_code, retry_after}, phone: {...}}.
 class VerifyScreen extends StatefulWidget {
-  final Map<String, String?> devCodes;
-  const VerifyScreen({super.key, this.devCodes = const {}});
+  final Map otp;
+  const VerifyScreen({super.key, this.otp = const {}});
 
   @override
   State<VerifyScreen> createState() => _VerifyScreenState();
@@ -291,14 +293,14 @@ class VerifyScreen extends StatefulWidget {
 
 class _VerifyScreenState extends State<VerifyScreen> {
   final _code = TextEditingController();
-  late final Map<String, String?> _devCodes = Map.of(widget.devCodes);
-  Timer? _timer;
-  int _cooldown = 0;
+  late final Map<String, Map> _sent = {
+    for (final e in widget.otp.entries)
+      if (e.value is Map) '${e.key}': Map.from(e.value as Map),
+  };
   bool _busy = false;
 
   @override
   void dispose() {
-    _timer?.cancel();
     _code.dispose();
     super.dispose();
   }
@@ -322,26 +324,23 @@ class _VerifyScreenState extends State<VerifyScreen> {
       if (session.verified) {
         toast(context, context.tr('verify.done'));
         Navigator.pop(context);
+      } else {
+        toast(context, context.tr('verify.emailDone'));
       }
+    } catch (e) {
+      if (mounted) toast(context, otpErrorText(context, e), error: true);
     } finally {
       _busy = false;
     }
   }
 
-  Future<void> _resend() async {
+  Future<int?> _resend() async {
     final channel = _channel(context.read<Session>());
-    final r = await Api.instance.post('/auth/resend-otp', {'channel': channel});
-    if (!mounted) return;
-    setState(() {
-      _devCodes[channel] = r['dev_code'] as String?;
-      _cooldown = 30;
-    });
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || _cooldown <= 1) t.cancel();
-      if (mounted) setState(() => _cooldown--);
-    });
+    final r = Map.from(await Api.instance.post('/auth/resend-otp', {'channel': channel}) as Map);
+    if (!mounted) return null;
+    setState(() => _sent[channel] = r);
     toast(context, context.tr('verify.sent'));
+    return (r['retry_after'] as num?)?.toInt();
   }
 
   @override
@@ -350,7 +349,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
     final user = session.user ?? const {};
     final channel = _channel(session);
     final isEmail = channel == 'email';
-    final devCode = _devCodes[channel];
+    final sent = _sent[channel];
     return Scaffold(
       appBar: AppBar(title: Text(context.tr('verify.title'))),
       body: ListView(
@@ -360,40 +359,27 @@ class _VerifyScreenState extends State<VerifyScreen> {
           const Gap(32),
           Text(context.tr(isEmail ? 'verify.emailTitle' : 'verify.phoneTitle'), style: context.text.headlineSmall),
           const Gap(6),
-          Text(
-            context.tr('verify.sentTo', {'target': isEmail ? user['email'] : user['phone']}),
-            style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
+          OtpSentInfo(
+            sentTo: (sent?['sent_to'] as String?) ?? (isEmail ? user['email'] : user['phone']) as String?,
+            devCode: sent?['dev_code'] as String?,
           ),
-          const Gap(24),
-          TextField(
-            controller: _code,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
-            textAlign: TextAlign.center,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            style: const TextStyle(fontSize: 28, letterSpacing: 12, fontWeight: FontWeight.w700),
-            decoration: const InputDecoration(counterText: '', hintText: '••••••'),
-            onChanged: (v) {
-              if (v.length == 6) guard(context, _verify);
-            },
-          ),
-          if (devCode != null) ...[
-            const Gap(12),
-            Notice(
-              icon: Icons.info_outline_rounded,
-              color: context.palette.warning,
-              text: context.tr('verify.demoCode', {'code': devCode}),
-            ),
-          ],
+          const Gap(20),
+          OtpCodeField(key: ValueKey(channel), controller: _code, onCompleted: (_) => _verify()),
           const Gap(20),
           AsyncButton(label: context.tr('verify.verify'), onPressed: _verify),
           const Gap(8),
-          TextButton(
-            onPressed: _cooldown > 0 ? null : () => guard(context, _resend),
-            child: Text(_cooldown > 0 ? context.tr('verify.resendIn', {'s': _cooldown}) : context.tr('verify.resend')),
+          ResendButton(
+            key: ValueKey('resend-$channel'),
+            initialCooldown: (sent?['retry_after'] as num?)?.toInt() ?? 0,
+            onResend: _resend,
           ),
           TextButton(onPressed: () => Navigator.pop(context), child: Text(context.tr('verify.later'))),
+          const Gap(8),
+          Text(
+            context.tr('otp.securityNote'),
+            textAlign: TextAlign.center,
+            style: context.text.bodySmall?.copyWith(color: context.palette.muted),
+          ),
         ],
       ),
     );
@@ -449,6 +435,7 @@ class _Steps extends StatelessWidget {
   }
 }
 
+/// Password reset with a one-time code sent by email, or by SMS when a phone number is entered.
 class ForgotScreen extends StatefulWidget {
   const ForgotScreen({super.key});
 
@@ -460,8 +447,7 @@ class _ForgotScreenState extends State<ForgotScreen> {
   final _id = TextEditingController();
   final _code = TextEditingController();
   final _password = TextEditingController();
-  bool _sent = false;
-  String? _devCode;
+  Map? _sent;
 
   @override
   void dispose() {
@@ -471,76 +457,195 @@ class _ForgotScreenState extends State<ForgotScreen> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<int?> _send() async {
     if (_id.text.trim().isEmpty) {
       toast(context, context.tr('validation.required'), error: true);
-      return;
+      return null;
     }
-    if (!_sent) {
-      final r = await Api.instance.post('/auth/forgot-password', {'identifier': _id.text.trim()});
-      if (!mounted) return;
-      setState(() {
-        _sent = true;
-        _devCode = r['dev_code'] as String?;
-      });
+    final r = Map.from(await Api.instance.post('/auth/forgot-password', {'identifier': _id.text.trim()}) as Map);
+    if (mounted) setState(() => _sent = r);
+    return (r['retry_after'] as num?)?.toInt();
+  }
+
+  Future<void> _reset() async {
+    if (_code.text.trim().length != 6) {
+      toast(context, context.tr('verify.enterCode'), error: true);
       return;
     }
     if (_password.text.length < 6) {
       toast(context, context.tr('validation.password'), error: true);
       return;
     }
-    await Api.instance.post('/auth/reset-password', {
-      'identifier': _id.text.trim(),
-      'code': _code.text.trim(),
-      'newPassword': _password.text,
-    });
+    try {
+      await Api.instance.post('/auth/reset-password', {
+        'identifier': _id.text.trim(),
+        'code': _code.text.trim(),
+        'newPassword': _password.text,
+      });
+    } catch (e) {
+      if (mounted) toast(context, otpErrorText(context, e), error: true);
+      return;
+    }
     if (!mounted) return;
     toast(context, context.tr('forgot.done'));
     Navigator.pop(context);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(context.tr('forgot.title'))),
-    body: ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-      children: [
-        Text(
-          context.tr(_sent ? 'forgot.enterCode' : 'forgot.intro'),
-          style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
-        ),
-        const Gap(20),
-        TextField(
-          controller: _id,
-          enabled: !_sent,
-          decoration: InputDecoration(
-            labelText: context.tr('forgot.identifier'),
-            prefixIcon: const Icon(Icons.person_outline_rounded),
+  Widget build(BuildContext context) {
+    final sent = _sent;
+    return Scaffold(
+      appBar: AppBar(title: Text(context.tr('forgot.title'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        children: [
+          Text(
+            context.tr(sent == null ? 'forgot.intro' : 'forgot.enterCode'),
+            style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
           ),
-        ),
-        if (_sent) ...[
-          if (_devCode != null) ...[
+          const Gap(20),
+          TextField(
+            controller: _id,
+            enabled: sent == null,
+            decoration: InputDecoration(
+              labelText: context.tr('forgot.identifier'),
+              prefixIcon: const Icon(Icons.person_outline_rounded),
+            ),
+          ),
+          if (sent != null) ...[
             const Gap(12),
-            Notice(
-              icon: Icons.info_outline_rounded,
-              color: context.palette.warning,
-              text: context.tr('verify.demoCode', {'code': _devCode}),
+            OtpSentInfo(sentTo: sent['sent_to'] as String?, devCode: sent['dev_code'] as String?),
+            const Gap(12),
+            OtpCodeField(controller: _code),
+            const Gap(12),
+            PasswordField(controller: _password, label: context.tr('forgot.newPassword')),
+            const Gap(24),
+            AsyncButton(label: context.tr('forgot.update'), onPressed: _reset),
+            ResendButton(initialCooldown: (sent['retry_after'] as num?)?.toInt() ?? 60, onResend: _send),
+          ] else ...[
+            const Gap(24),
+            AsyncButton(
+              label: context.tr('forgot.send'),
+              onPressed: () async {
+                try {
+                  await _send();
+                } catch (e) {
+                  if (context.mounted) toast(context, otpErrorText(context, e), error: true);
+                }
+              },
             ),
           ],
-          const Gap(12),
-          TextField(
-            controller: _code,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            maxLength: 6,
-            decoration: InputDecoration(labelText: context.tr('forgot.code'), counterText: ''),
-          ),
-          const Gap(12),
-          PasswordField(controller: _password, label: context.tr('forgot.newPassword')),
         ],
-        const Gap(24),
-        AsyncButton(label: context.tr(_sent ? 'forgot.update' : 'forgot.send'), onPressed: _submit),
-      ],
-    ),
-  );
+      ),
+    );
+  }
+}
+
+/// Passwordless login: a one-time code to the registered email, or by SMS for a phone number.
+class OtpLoginScreen extends StatefulWidget {
+  const OtpLoginScreen({super.key});
+
+  @override
+  State<OtpLoginScreen> createState() => _OtpLoginScreenState();
+}
+
+class _OtpLoginScreenState extends State<OtpLoginScreen> {
+  final _id = TextEditingController();
+  final _code = TextEditingController();
+  Map? _sent;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _id.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<int?> _request() async {
+    if (_id.text.trim().isEmpty) {
+      toast(context, context.tr('validation.required'), error: true);
+      return null;
+    }
+    final r = Map.from(await Api.instance.post('/auth/login-otp/request', {'identifier': _id.text.trim()}) as Map);
+    if (mounted) setState(() => _sent = r);
+    return (r['retry_after'] as num?)?.toInt();
+  }
+
+  Future<void> _verify() async {
+    if (_busy) return;
+    if (_code.text.trim().length != 6) {
+      toast(context, context.tr('verify.enterCode'), error: true);
+      return;
+    }
+    _busy = true;
+    final session = context.read<Session>();
+    final navigator = Navigator.of(context);
+    try {
+      final res = await Api.instance.post('/auth/login-otp/verify', {
+        'identifier': _id.text.trim(),
+        'code': _code.text.trim(),
+      });
+      await session.loginWith(res as Map);
+      navigator.popUntil((r) => r.isFirst);
+    } catch (e) {
+      if (mounted) toast(context, otpErrorText(context, e), error: true);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sent = _sent;
+    return Scaffold(
+      appBar: AppBar(title: Text(context.tr('otp.loginTitle'))),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        children: [
+          Text(
+            context.tr(sent == null ? 'otp.loginIntro' : 'otp.loginEnterCode'),
+            style: context.text.bodyLarge?.copyWith(color: context.palette.muted),
+          ),
+          const Gap(20),
+          TextField(
+            controller: _id,
+            enabled: sent == null,
+            keyboardType: TextInputType.emailAddress,
+            decoration: InputDecoration(
+              labelText: context.tr('otp.identifier'),
+              prefixIcon: const Icon(Icons.alternate_email_rounded),
+            ),
+          ),
+          if (sent != null) ...[
+            const Gap(12),
+            OtpSentInfo(sentTo: sent['sent_to'] as String?, devCode: sent['dev_code'] as String?),
+            const Gap(12),
+            OtpCodeField(controller: _code, onCompleted: (_) => _verify()),
+            const Gap(24),
+            AsyncButton(label: context.tr('auth.login'), onPressed: _verify),
+            ResendButton(initialCooldown: (sent['retry_after'] as num?)?.toInt() ?? 60, onResend: _request),
+          ] else ...[
+            const Gap(24),
+            AsyncButton(
+              label: context.tr('forgot.send'),
+              onPressed: () async {
+                try {
+                  await _request();
+                } catch (e) {
+                  if (context.mounted) toast(context, otpErrorText(context, e), error: true);
+                }
+              },
+            ),
+          ],
+          const Gap(16),
+          Text(
+            context.tr('otp.securityNote'),
+            textAlign: TextAlign.center,
+            style: context.text.bodySmall?.copyWith(color: context.palette.muted),
+          ),
+        ],
+      ),
+    );
+  }
 }

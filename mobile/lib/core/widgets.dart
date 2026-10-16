@@ -68,9 +68,10 @@ Future<String?> promptText(
   BuildContext context, {
   required String title,
   String? hint,
+  String? initial,
   required String confirmLabel,
 }) async {
-  final controller = TextEditingController();
+  final controller = TextEditingController(text: initial);
   final cancel = context.tr('common.cancel');
   final result = await showDialog<String>(
     context: context,
@@ -159,8 +160,45 @@ class BrandMark extends StatelessWidget {
     width: size,
     height: size,
     decoration: BoxDecoration(color: context.colors.primary, borderRadius: BorderRadius.circular(size * .3)),
-    child: Icon(Icons.water_drop_rounded, color: Colors.white, size: size * .55),
+    child: CustomPaint(painter: _LogoPainter()),
   );
+}
+
+/// The app logo: a blood drop with a plus sign cut out. Same shape as the launcher icon
+/// (android/app/src/main/res/drawable/ic_launcher_foreground.xml, 108-unit canvas).
+class _LogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The icon's drop spans x 36..72, y 26..82 of 108; scale it up to fill the mark nicely.
+    final s = size.width / 72;
+    canvas.translate(size.width / 2 - 54 * s, size.height / 2 - 55 * s);
+    canvas.scale(s);
+    final drop = Path()
+      ..moveTo(54, 26)
+      ..cubicTo(54, 26, 36, 46, 36, 64)
+      ..arcToPoint(const Offset(72, 64), radius: const Radius.circular(18), clockwise: false)
+      ..cubicTo(72, 46, 54, 26, 54, 26)
+      ..close()
+      ..addPolygon(const [
+        Offset(51.5, 55),
+        Offset(56.5, 55),
+        Offset(56.5, 60.5),
+        Offset(62, 60.5),
+        Offset(62, 65.5),
+        Offset(56.5, 65.5),
+        Offset(56.5, 71),
+        Offset(51.5, 71),
+        Offset(51.5, 65.5),
+        Offset(46, 65.5),
+        Offset(46, 60.5),
+        Offset(51.5, 60.5),
+      ], true)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(drop, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Flat bordered surface: the basic card of the design.
@@ -535,8 +573,16 @@ class PickerField extends StatelessWidget {
   final String value;
   final IconData icon;
   final VoidCallback onTap;
+  final String? errorText;
 
-  const PickerField({super.key, required this.label, required this.value, required this.icon, required this.onTap});
+  const PickerField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.onTap,
+    this.errorText,
+  });
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -545,10 +591,11 @@ class PickerField extends StatelessWidget {
     child: InputDecorator(
       decoration: InputDecoration(
         labelText: label,
+        errorText: errorText,
         prefixIcon: Icon(icon),
         suffixIcon: const Icon(Icons.expand_more_rounded),
       ),
-      child: Text(value, style: context.text.bodyLarge),
+      child: Text(value, style: context.text.bodyLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
     ),
   );
 }

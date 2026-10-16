@@ -26,9 +26,12 @@ services:
     volumes:
       # Edit server/modules.json, then `docker compose restart api` to show/hide modules
       - ./server/modules.json:/app/modules.json:ro
+      # Uploaded photos survive container rebuilds
+      - uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   dbdata:
+  uploads:

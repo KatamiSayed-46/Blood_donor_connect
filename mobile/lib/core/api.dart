@@ -11,7 +11,14 @@ class ApiError implements Exception {
   final int? status;
   final bool network;
 
-  const ApiError(this.message, {this.status, this.network = false});
+  /// Extra fields from the server, e.g. retry_after (seconds) or attempts_left.
+  final Map<String, dynamic> data;
+
+  const ApiError(this.message, {this.status, this.network = false, this.data = const {}});
+
+  int? get retryAfter => (data['retry_after'] as num?)?.toInt();
+
+  int? get attemptsLeft => (data['attempts_left'] as num?)?.toInt();
 
   @override
   String toString() => message;
@@ -66,6 +73,6 @@ class Api {
     if (res.statusCode >= 200 && res.statusCode < 300) return data;
     if (res.statusCode == 401 && token != null) onUnauthorized?.call();
     final message = data is Map && data['error'] is String ? data['error'] as String : 'HTTP ${res.statusCode}';
-    throw ApiError(message, status: res.statusCode);
+    throw ApiError(message, status: res.statusCode, data: data is Map ? Map<String, dynamic>.from(data) : const {});
   }
 }

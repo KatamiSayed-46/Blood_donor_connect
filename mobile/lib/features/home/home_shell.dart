@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/i18n.dart';
+import '../../core/notifier.dart';
 import '../../core/session.dart';
 import '../../core/widgets.dart';
 import '../chat/chat_screens.dart';
@@ -30,21 +31,56 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   String _current = 'requests';
   final _visited = <String>{};
 
+  late final Session _session;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _session = context.read<Session>()
+      ..foreground = true
+      ..onForegroundNotification = _showBanner;
+    // Tapping a system notification opens the request or chat it is about.
+    Notifier.onTap = (type, refId) {
+      final nav = navigatorKey.currentContext;
+      if (nav != null) openNotificationTarget(nav, type, refId);
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Notifier.flushPendingTap();
+      Notifier.requestPermission();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _session.onForegroundNotification = null;
+    Notifier.onTap = null;
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) context.read<Session>().refreshUnread();
+    _session.foreground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed) _session.refreshUnread();
+  }
+
+  /// A notification that arrives while the app is open: short banner with a "View" action.
+  void _showBanner(Map n) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(localizedNotification(context, n, 'title'), maxLines: 2, overflow: TextOverflow.ellipsis),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: context.tr('common.view'),
+            onPressed: () => openNotificationTarget(context, '${n['type']}', (n['ref_id'] as num?)?.toInt()),
+          ),
+        ),
+      );
   }
 
   List<_Tab> _tabs(Session s) => [

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'api.dart';
+import 'notifier.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -15,6 +16,15 @@ class Session extends ChangeNotifier {
   bool ready = false;
   bool offline = false;
   int unread = 0;
+
+  /// True while the app is on screen (set by the home screen's lifecycle observer).
+  bool foreground = true;
+
+  /// In-app banner for notifications that arrive while the app is open.
+  void Function(Map notification)? onForegroundNotification;
+
+  /// Whether the UI is in Bangla (set at startup from the settings).
+  bool Function() isBangla = () => false;
 
   io.Socket? _socket;
   final _rooms = <String>{};
@@ -77,16 +87,30 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setUser(Map u) {
+    user = Map<String, dynamic>.from(u);
+    notifyListeners();
+  }
+
   Future<void> refreshUnread() async {
     if (!loggedIn || !on('notifications')) return;
     try {
       unread = ((await Api.instance.get('/notifications/unread-count'))['count'] as num).toInt();
+      if (unread == 0) Notifier.clearAll();
       notifyListeners();
     } catch (_) {}
   }
 
   void clearUnread() {
     unread = 0;
+    Notifier.clearAll();
+    notifyListeners();
+  }
+
+  /// One notification was read in the app.
+  void markOneRead() {
+    if (unread > 0) unread--;
+    if (unread == 0) Notifier.clearAll();
     notifyListeners();
   }
 
@@ -112,9 +136,17 @@ class Session extends ChangeNotifier {
         socket.emit('${key.substring(0, i)}:join', id.isEmpty ? null : int.tryParse(id) ?? id);
       }
     });
-    socket.on('notification', (_) {
+    socket.on('notification', (data) {
+      if (data is! Map || data['channel'] != 'app') return;
       unread++;
       notifyListeners();
+      // In the background: system notification with the unread count as badge.
+      // In the foreground: let the home screen show an in-app banner instead.
+      if (foreground && onForegroundNotification != null) {
+        onForegroundNotification!(Map.from(data));
+      } else {
+        Notifier.show(data, bangla: isBangla(), badge: unread);
+      }
     });
     socket.connect();
     _socket = socket;
@@ -145,6 +177,7 @@ class Session extends ChangeNotifier {
     Api.instance.token = null;
     user = null;
     unread = 0;
+    Notifier.clearAll();
     await _forgetToken();
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     notifyListeners();

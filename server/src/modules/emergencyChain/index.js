@@ -3,7 +3,7 @@ const db = require('../../core/db');
 const { requireAuth } = require('../../core/auth');
 const { notify, emitToRoom } = require('../../core/realtime');
 const { rankDonors, priorityFor } = require('../../core/matching');
-const { timeLeftText } = require('../../core/helpers');
+const { timeLeftText, bnDigits } = require('../../core/helpers');
 
 const router = express.Router();
 
@@ -21,18 +21,22 @@ async function notifyGroup(request, group, groupNo) {
       'INSERT IGNORE INTO request_matches (request_id,donor_id,group_no,score,eta_minutes,notified_at) VALUES (?,?,?,?,?,NOW())',
       [request.request_id, d.donor_id, groupNo, d.score, d.eta_minutes]
     );
+    const g = request.blood_group;
     const where = d.eta_minutes != null ? `, about ${d.eta_minutes} min away` : '';
-    const title =
+    const whereBn = d.eta_minutes != null ? `, প্রায় ${bnDigits(d.eta_minutes)} মিনিট দূরে` : '';
+    const [title, titleBn] =
       prio === 'critical'
-        ? `CRITICAL: ${request.blood_group} blood needed`
+        ? [`CRITICAL: ${g} blood needed`, `অতি জরুরি: ${g} রক্ত প্রয়োজন`]
         : prio === 'urgent'
-          ? `URGENT: ${request.blood_group} blood needed`
-          : `${request.blood_group} blood request`;
+          ? [`URGENT: ${g} blood needed`, `জরুরি: ${g} রক্ত প্রয়োজন`]
+          : [`${g} blood request`, `${g} রক্তের অনুরোধ`];
     await notify(d.user_id, {
       type: 'emergency_request',
       priority: prio,
       title,
+      titleBn,
       body: `${request.hospital}${where}. Needed within ${timeLeftText(request.required_at)}.`,
+      bodyBn: `${request.hospital}${whereBn}। ${timeLeftText(request.required_at, 'bn')}-এর মধ্যে প্রয়োজন।`,
       refId: request.request_id,
     });
     // SMS fallback for critical requests (mock gateway: logged)
@@ -67,7 +71,9 @@ async function step(requestId, groupNo) {
     return notify(request.requester_id, {
       type: 'chain',
       title: 'All donor groups contacted',
+      titleBn: 'সব ডোনার গ্রুপকে জানানো হয়েছে',
       body: 'No more matching donors available right now. Try sharing your request.',
+      bodyBn: 'এই মুহূর্তে আর কোনো মিলে যাওয়া ডোনার নেই। অনুরোধটি শেয়ার করে দেখুন।',
       refId: requestId,
     });
   }
@@ -92,7 +98,9 @@ async function step(requestId, groupNo) {
   await notify(request.requester_id, {
     type: 'chain',
     title: `Group ${label(groupNo)} notified`,
+    titleBn: `গ্রুপ ${label(groupNo)}-কে জানানো হয়েছে`,
     body: `${ranked.length} donor(s) contacted. Next group in ${Math.round(WAIT_MS / 60000)} min if nobody responds.`,
+    bodyBn: `${bnDigits(ranked.length)} জন ডোনারকে জানানো হয়েছে। কেউ সাড়া না দিলে ${bnDigits(Math.round(WAIT_MS / 60000))} মিনিট পর পরের গ্রুপকে জানানো হবে।`,
     refId: requestId,
   });
   timers.set(
@@ -142,5 +150,14 @@ module.exports = {
   router,
   startChain,
   // Urgent/critical requests start the chain automatically
-  init: (app) => app.on('request:created', (r) => r.urgency !== 'normal' && startChain(r.request_id)),
+  init: (app) => {
+    app.on('request:created', (r) => r.urgency !== 'normal' && startChain(r.request_id));
+    // Enough donors accepted: stop the chain right away instead of waiting for the next group's timer
+    app.on('request:accepted', ({ request_id, secured, needed }) => {
+      if (secured < needed || !timers.has(request_id)) return;
+      clearTimeout(timers.get(request_id));
+      timers.delete(request_id);
+      emitToRoom(`request:${request_id}`, 'chain:update', { request_id, state: 'completed' });
+    });
+  },
 };

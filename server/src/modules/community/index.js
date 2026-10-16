@@ -90,7 +90,7 @@ router.get('/posts/:id/comments', requireAuth, async (req, res) => {
   const { page, limit, offset } = paging(req);
   const [[{ total }]] = await db.query('SELECT COUNT(*) total FROM comments WHERE post_id=?', [req.params.id]);
   const [rows] = await db.query(
-    `SELECT c.comment_id,c.body,c.created_at,u.user_id,u.name,u.username,u.profile_image FROM comments c JOIN users u ON u.user_id=c.user_id
+    `SELECT c.comment_id,c.post_id,c.body,c.created_at,c.edited_at,u.user_id,u.name,u.username,u.profile_image FROM comments c JOIN users u ON u.user_id=c.user_id
       WHERE c.post_id=? ORDER BY c.comment_id DESC LIMIT ? OFFSET ?`,
     [req.params.id, limit, offset]
   );
@@ -107,12 +107,43 @@ router.post('/posts/:id/comments', requireAuth, async (req, res) => {
     req.body.body.trim(),
   ]);
   const [[c]] = await db.query(
-    'SELECT c.comment_id,c.post_id,c.body,c.created_at,u.user_id,u.name,u.username,u.profile_image FROM comments c JOIN users u ON u.user_id=c.user_id WHERE c.comment_id=?',
+    'SELECT c.comment_id,c.post_id,c.body,c.created_at,c.edited_at,u.user_id,u.name,u.username,u.profile_image FROM comments c JOIN users u ON u.user_id=c.user_id WHERE c.comment_id=?',
     [r.insertId]
   );
   emitToRoom(`post:${req.params.id}`, 'comment:new', c); // live, no refresh
   emitToRoom('feed', 'post:counts', await counts(req.params.id));
   res.status(201).json(c);
+});
+
+const COMMENT = `SELECT c.comment_id,c.post_id,c.body,c.created_at,c.edited_at,u.user_id,u.name,u.username,u.profile_image
+                   FROM comments c JOIN users u ON u.user_id=c.user_id WHERE c.comment_id=?`;
+
+// Only the author can edit a comment
+router.put('/comments/:id', requireAuth, async (req, res) => {
+  const body = String(req.body.body || '').trim();
+  if (!body) return res.status(400).json({ error: 'Comment required' });
+  const [[c]] = await db.query('SELECT user_id, post_id FROM comments WHERE comment_id=?', [req.params.id]);
+  if (!c) return res.status(404).json({ error: 'Comment not found' });
+  if (c.user_id !== req.user.id) return res.status(403).json({ error: 'You can only edit your own comments' });
+  await db.query('UPDATE comments SET body=?, edited_at=NOW() WHERE comment_id=?', [
+    body.slice(0, 1000),
+    req.params.id,
+  ]);
+  const [[updated]] = await db.query(COMMENT, [req.params.id]);
+  emitToRoom(`post:${c.post_id}`, 'comment:updated', updated);
+  res.json(updated);
+});
+
+// The author or an admin (moderator) can delete a comment
+router.delete('/comments/:id', requireAuth, async (req, res) => {
+  const [[c]] = await db.query('SELECT user_id, post_id FROM comments WHERE comment_id=?', [req.params.id]);
+  if (!c) return res.status(404).json({ error: 'Comment not found' });
+  if (c.user_id !== req.user.id && req.user.role !== 'admin')
+    return res.status(403).json({ error: 'You can only delete your own comments' });
+  await db.query('DELETE FROM comments WHERE comment_id=?', [req.params.id]);
+  emitToRoom(`post:${c.post_id}`, 'comment:deleted', { comment_id: Number(req.params.id), post_id: c.post_id });
+  emitToRoom('feed', 'post:counts', await counts(c.post_id));
+  res.json({ ok: true });
 });
 
 router.post('/report', requireAuth, async (req, res) => {

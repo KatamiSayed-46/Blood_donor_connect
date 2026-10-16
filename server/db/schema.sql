@@ -19,11 +19,16 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS otp_codes (
   otp_id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
-  channel ENUM('email','phone','reset') NOT NULL,
-  code VARCHAR(10) NOT NULL,
+  channel ENUM('email','phone','reset','login') NOT NULL,
+  code VARCHAR(10) NULL, -- legacy; codes are stored only as code_hash
+  code_hash CHAR(64) NULL,
+  attempts TINYINT NOT NULL DEFAULT 0,
   expires_at DATETIME NOT NULL,
   used TINYINT(1) NOT NULL DEFAULT 0,
-  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+  locked_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  INDEX idx_otp (user_id, channel, created_at)
 );
 
 CREATE TABLE IF NOT EXISTS donor_profiles (
@@ -143,7 +148,9 @@ CREATE TABLE IF NOT EXISTS notifications (
   type VARCHAR(40) NOT NULL,
   priority ENUM('normal','urgent','critical') NOT NULL DEFAULT 'normal',
   title VARCHAR(150) NOT NULL,
+  title_bn VARCHAR(200) NULL,
   body VARCHAR(400) NULL,
+  body_bn VARCHAR(500) NULL,
   ref_id INT NULL,
   channel ENUM('app','email','sms') NOT NULL DEFAULT 'app',
   is_read TINYINT(1) NOT NULL DEFAULT 0,
@@ -185,6 +192,7 @@ CREATE TABLE IF NOT EXISTS comments (
   user_id INT NOT NULL,
   body VARCHAR(1000) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  edited_at DATETIME NULL,
   FOREIGN KEY (post_id) REFERENCES posts(post_id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
   INDEX idx_comments (post_id, created_at)

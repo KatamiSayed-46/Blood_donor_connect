@@ -139,6 +139,9 @@ class _ChatScreenState extends State<ChatScreen> {
   final _text = TextEditingController();
   final _messages = <Map>[]; // newest first (list is reversed)
   bool _online = false, _typing = false, _loading = true, _sending = false;
+  String? _loadedName;
+
+  String get _title => (_loadedName ?? '').isNotEmpty ? _loadedName! : widget.name;
   Object? _error;
   Timer? _typingTimer;
 
@@ -175,6 +178,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ..clear()
           ..addAll(List<Map>.from(r['data'] as List).reversed);
         _online = r['user']?['online'] == true;
+        _loadedName = r['user']?['name'] as String?;
         _loading = false;
         _error = null;
       });
@@ -257,13 +261,13 @@ class _ChatScreenState extends State<ChatScreen> {
         titleSpacing: 0,
         title: Row(
           children: [
-            Avatar(widget.name, size: 38, online: _online),
+            Avatar(_title, size: 38, online: _online),
             const Gap(12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.titleMedium),
+                  Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.text.titleMedium),
                   Text(
                     status,
                     style: context.text.bodySmall?.copyWith(color: _online || _typing ? p.success : p.muted),

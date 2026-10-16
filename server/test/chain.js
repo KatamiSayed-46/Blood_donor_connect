@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     name: 'Chain Req',
     username: `chain${sfx}`,
     email: `c${sfx}@x.com`,
-    phone: `016${sfx}1`,
+    phone: `016${sfx}11`,
     password: 'secret1',
   });
   const body = {
@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     blood_group: 'O+',
     units: 1,
     hospital: 'CMCH',
-    district: 'Chittagong',
+    district: 'Chattogram',
     latitude: 22.3569,
     longitude: 91.8318,
     required_at: new Date(Date.now() + 1800e3).toISOString().slice(0, 19).replace('T', ' '),

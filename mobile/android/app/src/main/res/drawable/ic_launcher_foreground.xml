@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Blood Donor Connect logo: a blood drop with a plus sign cut out (adaptive icon, 108dp canvas). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,26 C54,26 36,46 36,64 A18,18 0 0,0 72,64 C72,46 54,26 54,26 Z M51.5,55 L56.5,55 L56.5,60.5 L62,60.5 L62,65.5 L56.5,65.5 L56.5,71 L51.5,71 L51.5,65.5 L46,65.5 L46,60.5 L51.5,60.5 Z" />
+</vector>

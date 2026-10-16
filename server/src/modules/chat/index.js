@@ -18,7 +18,14 @@ async function saveAndSend(from, { to, body, request_id }) {
   emitToUser(from, 'chat:message', msg);
   if (!isOnline(to)) {
     const [[u]] = await db.query('SELECT name FROM users WHERE user_id=?', [from]);
-    await notify(to, { type: 'message', title: `New message from ${u.name}`, body: body.slice(0, 80), refId: from });
+    await notify(to, {
+      type: 'message',
+      title: `New message from ${u.name}`,
+      titleBn: `${u.name} আপনাকে মেসেজ পাঠিয়েছেন`,
+      body: body.slice(0, 80),
+      bodyBn: body.slice(0, 80),
+      refId: from,
+    });
   }
   return msg;
 }

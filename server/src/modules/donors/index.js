@@ -6,7 +6,7 @@ const { GROUPS, reliability } = require('../../core/helpers');
 const router = express.Router();
 
 // Reference interval only; the app tracks dates and does not decide medical eligibility.
-const REVIEW_AFTER_DAYS = 90;
+const REVIEW_AFTER_DAYS = 120; // about 4 months, common guidance in Bangladesh
 
 router.get('/me', requireAuth, async (req, res) => {
   const [rows] = await db.query('SELECT * FROM donor_profiles WHERE user_id=?', [req.user.id]);

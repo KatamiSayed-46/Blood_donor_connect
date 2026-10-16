@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import '../../core/api.dart';
+import '../../core/bd_locations.dart';
+import '../../core/location_pickers.dart';
 import '../../core/constants.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
@@ -20,7 +22,7 @@ class DonorSearchScreen extends StatefulWidget {
 }
 
 class _DonorSearchScreenState extends State<DonorSearchScreen> {
-  String _group = '', _district = '';
+  String _group = '', _district = '', _area = '';
   bool _availableOnly = true;
   Position? _position;
   double _km = 10;
@@ -42,13 +44,18 @@ class _DonorSearchScreenState extends State<DonorSearchScreen> {
   }
 
   Future<void> _pickDistrict() async {
-    final v = await pickOption(
-      context,
-      title: context.tr('field.district'),
-      selected: _district,
-      options: [('', context.tr('common.any')), for (final d in districts) (d, context.districtLabel(d))],
-    );
-    if (v != null) _apply(() => _district = v);
+    final v = await pickDistrict(context, selected: _district, allowAny: true);
+    if (v != null) {
+      _apply(() {
+        if (v != _district) _area = '';
+        _district = v;
+      });
+    }
+  }
+
+  Future<void> _pickArea() async {
+    final v = await pickArea(context, district: _district, selected: _area);
+    if (v != null) _apply(() => _area = v);
   }
 
   Future<void> _nearMe() async {
@@ -85,6 +92,14 @@ class _DonorSearchScreenState extends State<DonorSearchScreen> {
                 active: _district.isNotEmpty,
                 onTap: _pickDistrict,
               ),
+              if (_district.isNotEmpty) ...[
+                const Gap(8),
+                _DropdownChip(
+                  label: _area.isEmpty ? context.tr('field.area') : context.areaLabel(_district, _area),
+                  active: _area.isNotEmpty,
+                  onTap: _pickArea,
+                ),
+              ],
               const Gap(8),
               FilterChip(
                 label: Text(context.tr('donor.availableNow')),
@@ -119,6 +134,7 @@ class _DonorSearchScreenState extends State<DonorSearchScreen> {
                   'page': page,
                   'bloodGroup': _group,
                   'district': _district,
+                  'area': _area,
                   'available': _availableOnly ? 1 : null,
                   if (_position != null) ...{'lat': _position!.latitude, 'lng': _position!.longitude, 'maxKm': _km},
                 },
@@ -207,7 +223,7 @@ class DonorTile extends StatelessWidget {
     final parts = [
       [
         context.districtLabel(d['district']),
-        if (d['area'] != null && '${d['area']}'.isNotEmpty) '${d['area']}',
+        if (d['area'] != null && '${d['area']}'.isNotEmpty) context.areaLabel(d['district'], d['area']),
       ].join(', '),
       if (d['distance_km'] != null) context.tr('donor.km', {'km': d['distance_km']}),
       if (d['rating'] != null) '★ ${context.digits(d['rating'])}',
@@ -397,8 +413,9 @@ class _DonorForm extends StatefulWidget {
 }
 
 class _DonorFormState extends State<_DonorForm> {
-  late String _group, _district, _gender;
-  late final TextEditingController _area;
+  late String _group, _gender;
+  String _district = '', _area = '';
+  bool _submitted = false;
   DateTime? _dob, _lastDonation;
   late bool _available, _rare;
   double? _lat, _lng;
@@ -409,9 +426,9 @@ class _DonorFormState extends State<_DonorForm> {
     super.initState();
     final d = widget.initial ?? const {};
     _group = bloodGroups.contains(d['blood_group']) ? d['blood_group'] as String : 'O+';
-    _district = districts.contains(d['district']) ? d['district'] as String : 'Chittagong';
+    _district = findDistrict(d['district'] as String?)?.en ?? '';
     _gender = (d['gender'] as String?) ?? 'male';
-    _area = TextEditingController(text: (d['area'] as String?) ?? '');
+    _area = (d['area'] as String?) ?? '';
     _dob = parseDay(d['date_of_birth']);
     _lastDonation = parseDay(d['last_donation_date']);
     _available = d['is_available'] == null || d['is_available'] == 1;
@@ -419,12 +436,6 @@ class _DonorFormState extends State<_DonorForm> {
     _lat = (d['latitude'] as num?)?.toDouble();
     _lng = (d['longitude'] as num?)?.toDouble();
     _activeHour = (d['usual_active_hour'] as num?)?.toInt();
-  }
-
-  @override
-  void dispose() {
-    _area.dispose();
-    super.dispose();
   }
 
   Future<void> _pickDate({required bool dob}) async {
@@ -456,11 +467,16 @@ class _DonorFormState extends State<_DonorForm> {
   }
 
   Future<void> _save() async {
+    if (_district.isEmpty) {
+      setState(() => _submitted = true);
+      toast(context, context.tr('location.chooseDistrict'), error: true);
+      return;
+    }
     await Api.instance.put('/donors/me', {
       'blood_group': _group,
       'district': _district,
       'gender': _gender,
-      'area': _area.text.trim(),
+      'area': _area.trim(),
       'date_of_birth': _dob == null ? null : toServerDay(_dob!),
       'last_donation_date': _lastDonation == null ? null : toServerDay(_lastDonation!),
       'is_available': _available,
@@ -515,17 +531,18 @@ class _DonorFormState extends State<_DonorForm> {
             onTap: () => _pickDate(dob: true),
           ),
           SectionTitle(context.tr('donor.sectionLocation')),
-          DropdownButtonFormField<String>(
-            initialValue: _district,
-            decoration: InputDecoration(labelText: context.tr('field.district')),
-            items: [for (final d in districts) DropdownMenuItem(value: d, child: Text(context.districtLabel(d)))],
-            onChanged: (v) => _district = v ?? _district,
+          DistrictField(
+            value: _district,
+            errorText: _submitted && _district.isEmpty ? context.tr('location.chooseDistrict') : null,
+            onChanged: (v) => setState(() {
+              if (v != _district) _area = '';
+              _district = v;
+            }),
           ),
-          const Gap(12),
-          TextField(
-            controller: _area,
-            decoration: InputDecoration(labelText: context.tr('field.area')),
-          ),
+          if (_district.isNotEmpty) ...[
+            const Gap(12),
+            AreaField(district: _district, value: _area, onChanged: (v) => setState(() => _area = v)),
+          ],
           const Gap(12),
           SurfaceCard(
             onTap: _locate,

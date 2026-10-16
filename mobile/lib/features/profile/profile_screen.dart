@@ -13,6 +13,7 @@ import '../auth/auth_screens.dart';
 import '../awareness/awareness_screen.dart';
 import '../donors/donor_screens.dart';
 import '../ratings/rating_widget.dart';
+import 'edit_profile_screen.dart';
 import 'settings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -96,9 +97,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
         children: [
           SurfaceCard(
+            onTap: () => push(context, const EditProfileScreen()),
             child: Row(
               children: [
-                Avatar(user['name'], size: 56, imageUrl: user['profile_image'] as String?),
+                const ProfilePhoto(size: 64, editable: true),
                 const Gap(14),
                 Expanded(
                   child: Column(
@@ -116,6 +118,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 if (s.verified) Icon(Icons.verified_rounded, color: p.success),
+                const Gap(4),
+                Icon(Icons.chevron_right_rounded, color: p.muted),
               ],
             ),
           ),
@@ -141,6 +145,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             padding: EdgeInsets.zero,
             child: Column(
               children: _separated([
+                MenuTile(
+                  icon: Icons.manage_accounts_outlined,
+                  title: context.tr('profile.edit'),
+                  subtitle: context.tr('profile.editHint'),
+                  onTap: () => push(context, const EditProfileScreen()),
+                ),
                 if (s.on('donors'))
                   MenuTile(
                     icon: Icons.water_drop_outlined,

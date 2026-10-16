@@ -76,12 +76,15 @@ function parseUtc(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-// "1 h 25 min" style remaining time, used in notification text
-function timeLeftText(value) {
+const bnDigits = (s) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]);
+
+// "1 h 25 min" / "১ ঘণ্টা ২৫ মিনিট" remaining time, used in notification text
+function timeLeftText(value, lang = 'en') {
   const d = parseUtc(value);
   if (!d) return '';
   const mins = Math.max(0, Math.round((d.getTime() - Date.now()) / 60000));
   const h = Math.floor(mins / 60);
+  if (lang === 'bn') return bnDigits(h ? `${h} ঘণ্টা ${mins % 60} মিনিট` : `${mins} মিনিট`);
   return h ? `${h} h ${mins % 60} min` : `${mins} min`;
 }
 
@@ -92,6 +95,7 @@ function localHour(date = new Date()) {
 }
 
 module.exports = {
+  bnDigits,
   parseUtc,
   timeLeftText,
   localHour,

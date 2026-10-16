@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../core/api.dart';
@@ -471,14 +472,18 @@ class _CommentsSheetState extends State<CommentsSheet> {
     super.initState();
     _session = context.read<Session>()
       ..joinRoom('post', widget.postId)
-      ..listen('comment:new', _onComment);
+      ..listen('comment:new', _onComment)
+      ..listen('comment:updated', _onUpdated)
+      ..listen('comment:deleted', _onDeleted);
   }
 
   @override
   void dispose() {
     _session
       ..leaveRoom('post', widget.postId)
-      ..unlisten('comment:new', _onComment);
+      ..unlisten('comment:new', _onComment)
+      ..unlisten('comment:updated', _onUpdated)
+      ..unlisten('comment:deleted', _onDeleted);
     _text.dispose();
     super.dispose();
   }
@@ -486,6 +491,56 @@ class _CommentsSheetState extends State<CommentsSheet> {
   void _onComment(dynamic c) {
     if (c is Map && c['post_id'] == widget.postId && c['user_id'] != _session.userId) {
       _list.currentState?.prepend(Map.from(c));
+    }
+  }
+
+  // Live edits and deletions by other people (or another device)
+  void _onUpdated(dynamic c) {
+    if (c is! Map || c['post_id'] != widget.postId) return;
+    _list.currentState?.update(
+      (x) => x['comment_id'] == c['comment_id'],
+      (x) => x
+        ..['body'] = c['body']
+        ..['edited_at'] = c['edited_at'],
+    );
+  }
+
+  void _onDeleted(dynamic d) {
+    if (d is Map && d['post_id'] == widget.postId) {
+      _list.currentState?.removeWhere((x) => x['comment_id'] == d['comment_id']);
+    }
+  }
+
+  Future<void> _commentAction(Map c, String action) async {
+    final id = c['comment_id'];
+    switch (action) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: '${c['body']}'));
+        if (mounted) toast(context, context.tr('comment.copied'));
+      case 'edit':
+        final text = await promptText(
+          context,
+          title: context.tr('comment.editTitle'),
+          initial: '${c['body']}',
+          confirmLabel: context.tr('common.save'),
+        );
+        if (text == null || text.isEmpty || text == c['body'] || !mounted) return;
+        await guard(context, () async {
+          final r = Map.from(await Api.instance.put('/community/comments/$id', {'body': text}) as Map);
+          _list.currentState?.update((x) => x['comment_id'] == id, (x) => x.addAll(r));
+        });
+      case 'delete':
+        final ok = await confirm(
+          context,
+          title: context.tr('comment.deleteTitle'),
+          confirmLabel: context.tr('common.delete'),
+          destructive: true,
+        );
+        if (!ok || !mounted) return;
+        await guard(context, () async {
+          await Api.instance.delete('/community/comments/$id');
+          _list.currentState?.removeWhere((x) => x['comment_id'] == id);
+        });
     }
   }
 
@@ -531,36 +586,7 @@ class _CommentsSheetState extends State<CommentsSheet> {
                     query: {'page': page, 'limit': 15},
                   ),
                 ),
-                itemBuilder: (_, c) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Avatar(c['name'], size: 34, imageUrl: c['profile_image'] as String?),
-                    const Gap(10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: '${c['name']}  ',
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                                TextSpan(
-                                  text: timeAgo(context, c['created_at']),
-                                  style: context.text.bodySmall?.copyWith(color: p.muted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Gap(2),
-                          Text('${c['body']}'),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                itemBuilder: (_, c) => _CommentTile(c, onAction: (action) => _commentAction(c, action)),
                 emptyIcon: Icons.mode_comment_outlined,
                 emptyTitle: context.tr('community.noComments'),
               ),
@@ -596,6 +622,112 @@ class _CommentsSheetState extends State<CommentsSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One comment with a Copy / Edit / Delete menu (long-press or ⋮).
+/// Only the author can edit; the author or an admin can delete.
+class _CommentTile extends StatelessWidget {
+  final Map c;
+  final ValueChanged<String> onAction;
+
+  const _CommentTile(this.c, {required this.onAction});
+
+  @override
+  Widget build(BuildContext context) {
+    final session = context.read<Session>();
+    final p = context.palette;
+    final mine = c['user_id'] == session.userId;
+    final actions = <(String, IconData, String)>[
+      ('copy', Icons.content_copy_rounded, 'comment.copy'),
+      if (mine) ('edit', Icons.edit_outlined, 'comment.edit'),
+      if (mine || session.isAdmin) ('delete', Icons.delete_outline_rounded, 'common.delete'),
+    ];
+
+    Future<void> openSheet() async {
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (id, icon, label) in actions)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  leading: Icon(icon, color: id == 'delete' ? p.danger : null),
+                  title: Text(context.tr(label), style: TextStyle(color: id == 'delete' ? p.danger : null)),
+                  onTap: () => Navigator.pop(sheet, id),
+                ),
+              const Gap(8),
+            ],
+          ),
+        ),
+      );
+      if (picked != null) onAction(picked);
+    }
+
+    return InkWell(
+      onLongPress: openSheet,
+      borderRadius: BorderRadius.circular(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Avatar(c['name'], size: 34, imageUrl: c['profile_image'] as String?),
+          const Gap(10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '${c['name']}  ',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      TextSpan(
+                        text: timeAgo(context, c['created_at']),
+                        style: context.text.bodySmall?.copyWith(color: p.muted),
+                      ),
+                      if (c['edited_at'] != null)
+                        TextSpan(
+                          text: ' · ${context.tr('comment.edited')}',
+                          style: context.text.bodySmall?.copyWith(color: p.muted),
+                        ),
+                    ],
+                  ),
+                ),
+                const Gap(2),
+                Text('${c['body']}'),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 32,
+            height: 32,
+            child: PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              tooltip: context.tr('comment.actions'),
+              icon: Icon(Icons.more_vert_rounded, size: 18, color: p.muted),
+              onSelected: onAction,
+              itemBuilder: (_) => [
+                for (final (id, icon, label) in actions)
+                  PopupMenuItem(
+                    value: id,
+                    child: Row(
+                      children: [
+                        Icon(icon, size: 18, color: id == 'delete' ? p.danger : null),
+                        const Gap(12),
+                        Text(context.tr(label), style: TextStyle(color: id == 'delete' ? p.danger : null)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

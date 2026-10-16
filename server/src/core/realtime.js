@@ -34,12 +34,27 @@ function userDisconnected(socket) {
 const isOnline = (id) => online.has(Number(id));
 
 // Store an in-app notification and push it live. Email/SMS are mocked (logged).
-async function notify(userId, { type, title, body = null, priority = 'normal', refId = null, channel = 'app' }) {
+// titleBn/bodyBn: Bangla text shown when the app is in Bangla.
+async function notify(
+  userId,
+  { type, title, body = null, titleBn = null, bodyBn = null, priority = 'normal', refId = null, channel = 'app' }
+) {
   const [r] = await db.query(
-    'INSERT INTO notifications (user_id,type,priority,title,body,ref_id,channel) VALUES (?,?,?,?,?,?,?)',
-    [userId, type, priority, title, body, refId, channel]
+    'INSERT INTO notifications (user_id,type,priority,title,title_bn,body,body_bn,ref_id,channel) VALUES (?,?,?,?,?,?,?,?,?)',
+    [userId, type, priority, title, titleBn, body, bodyBn, refId, channel]
   );
-  const n = { notification_id: r.insertId, type, priority, title, body, ref_id: refId, channel, is_read: 0 };
+  const n = {
+    notification_id: r.insertId,
+    type,
+    priority,
+    title,
+    title_bn: titleBn,
+    body,
+    body_bn: bodyBn,
+    ref_id: refId,
+    channel,
+    is_read: 0,
+  };
   emitToUser(userId, 'notification', n);
   if (channel !== 'app') console.log(`[mock ${channel}] to user ${userId}: ${title} - ${body}`);
   return n;

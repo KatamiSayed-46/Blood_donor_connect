@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'bd_locations.dart';
 import 'strings.dart';
 
 const _bnDigits = '০১২৩৪৫৬৭৮৯';
@@ -24,7 +25,12 @@ extension I18n on BuildContext {
 
   String urgencyLabel(Object? urgency) => tr('urgency.$urgency');
 
-  String districtLabel(Object? district) => isBn ? (bnDistricts['$district'] ?? '$district') : '$district';
+  /// District names are stored in English; old spellings (e.g. "Chittagong") map to the current name.
+  String districtLabel(Object? district) {
+    final d = findDistrict('${district ?? ''}');
+    if (d == null) return '${district ?? ''}';
+    return isBn ? d.bn : d.en;
+  }
 
   /// Server error messages are English; show the Bangla version when we have one.
   String serverMessage(String message) => isBn ? (bnServerErrors[message] ?? message) : message;

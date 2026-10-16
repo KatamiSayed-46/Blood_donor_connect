@@ -76,7 +76,9 @@ extension ThemeX on BuildContext {
   Palette get palette => Theme.of(this).extension<Palette>()!;
 }
 
-ThemeData buildTheme(Brightness brightness) {
+/// [bangla]: Bangla UI uses Hind Siliguri first (its Latin glyphs match), English UI uses Poppins.
+/// Each falls back to the other, so mixed text such as "O+ রক্তের অনুরোধ" renders well in both.
+ThemeData buildTheme(Brightness brightness, {bool bangla = false}) {
   final dark = brightness == Brightness.dark;
   final p = dark ? Palette.dark : Palette.light;
   final accent = dark ? const Color(0xFFF2545B) : const Color(0xFFD7263D);
@@ -107,7 +109,13 @@ ThemeData buildTheme(Brightness brightness) {
     borderSide: BorderSide(color: c, width: w),
   );
 
-  final base = ThemeData(useMaterial3: true, brightness: brightness, colorScheme: scheme);
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    colorScheme: scheme,
+    fontFamily: bangla ? 'HindSiliguri' : 'Poppins',
+    fontFamilyFallback: bangla ? const ['Poppins'] : const ['HindSiliguri'],
+  );
   final textTheme = base.textTheme
       .apply(bodyColor: onSurface, displayColor: onSurface)
       .copyWith(
