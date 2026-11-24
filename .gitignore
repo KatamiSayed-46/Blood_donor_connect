@@ -6,3 +6,25 @@ build/
 .idea/
 .vscode/
 uploads/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and generated files
+node_modules/
+.dart_tool/
+build/
+dist/
+.gradle/
+.idea/
+.vscode/
+
+# Backup files
+*.backup
+*.bak
+*.log
+
+# Uploads
+uploads/

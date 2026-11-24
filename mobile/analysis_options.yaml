@@ -9,3 +9,8 @@ linter:
     prefer_const_constructors: true
     prefer_final_locals: true
     avoid_print: true
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - web/**
