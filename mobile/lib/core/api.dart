@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 /// Backend URL. With a USB phone run `adb reverse tcp:4000 tcp:4000` and keep the default,
@@ -49,6 +50,27 @@ class Api {
   Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body: body ?? const {});
 
   Future<dynamic> delete(String path) => _send('DELETE', path);
+
+  Future<Uint8List> getBytes(String path, {Map<String, Object?>? query}) async {
+    final req = http.Request('GET', uri(path, query))..headers['Accept'] = 'application/pdf';
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+
+    final http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(req).timeout(_timeout)).timeout(_timeout);
+    } catch (_) {
+      throw const ApiError('network', network: true);
+    }
+
+    if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+    if (res.statusCode == 401 && token != null) onUnauthorized?.call();
+    dynamic data;
+    try {
+      data = jsonDecode(utf8.decode(res.bodyBytes));
+    } catch (_) {}
+    final message = data is Map && data['error'] is String ? data['error'] as String : 'HTTP ${res.statusCode}';
+    throw ApiError(message, status: res.statusCode, data: data is Map ? Map<String, dynamic>.from(data) : const {});
+  }
 
   Future<dynamic> _send(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     final req = http.Request(method, uri(path, query))

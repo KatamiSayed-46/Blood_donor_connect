@@ -140,6 +140,7 @@ class _ComposerState extends State<_Composer> {
         'lang': context.lang,
       });
       _text.text = '${r['text']}';
+      if (r['source'] == 'offline' && mounted) toast(context, context.tr('ai.offlineLabel'));
     } catch (e) {
       if (mounted) toast(context, errorText(context, e), error: true);
     } finally {

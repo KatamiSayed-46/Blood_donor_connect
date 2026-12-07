@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/bd_locations.dart';
 import '../../core/location_pickers.dart';
@@ -24,6 +27,7 @@ class DonorSearchScreen extends StatefulWidget {
 class _DonorSearchScreenState extends State<DonorSearchScreen> {
   String _group = '', _district = '', _area = '';
   bool _availableOnly = true;
+  bool _showMap = false;
   Position? _position;
   double _km = 10;
   int _version = 0;
@@ -71,84 +75,307 @@ class _DonorSearchScreenState extends State<DonorSearchScreen> {
     if (km != null) _apply(() => _km = km);
   }
 
+  Future<void> _toggleMap() async {
+    if (!_showMap && _position == null) {
+      final pos = await currentPosition(context);
+      if (pos == null || !mounted) return;
+      setState(() {
+        _position = pos;
+        _showMap = true;
+        _version++;
+      });
+      return;
+    }
+    _apply(() => _showMap = !_showMap);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         SizedBox(
           height: 52,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Row(
             children: [
-              _DropdownChip(
-                label: _group.isEmpty ? context.tr('field.bloodGroup') : _group,
-                active: _group.isNotEmpty,
-                onTap: _pickGroup,
-              ),
-              const Gap(8),
-              _DropdownChip(
-                label: _district.isEmpty ? context.tr('field.district') : context.districtLabel(_district),
-                active: _district.isNotEmpty,
-                onTap: _pickDistrict,
-              ),
-              if (_district.isNotEmpty) ...[
-                const Gap(8),
-                _DropdownChip(
-                  label: _area.isEmpty ? context.tr('field.area') : context.areaLabel(_district, _area),
-                  active: _area.isNotEmpty,
-                  onTap: _pickArea,
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+                  children: [
+                    _DropdownChip(
+                      label: _group.isEmpty ? context.tr('field.bloodGroup') : _group,
+                      active: _group.isNotEmpty,
+                      onTap: _pickGroup,
+                    ),
+                    const Gap(8),
+                    _DropdownChip(
+                      label: _district.isEmpty ? context.tr('field.district') : context.districtLabel(_district),
+                      active: _district.isNotEmpty,
+                      onTap: _pickDistrict,
+                    ),
+                    if (_district.isNotEmpty) ...[
+                      const Gap(8),
+                      _DropdownChip(
+                        label: _area.isEmpty ? context.tr('field.area') : context.areaLabel(_district, _area),
+                        active: _area.isNotEmpty,
+                        onTap: _pickArea,
+                      ),
+                    ],
+                    const Gap(8),
+                    FilterChip(
+                      label: Text(context.tr('donor.availableNow')),
+                      selected: _availableOnly,
+                      onSelected: (v) => _apply(() => _availableOnly = v),
+                    ),
+                    const Gap(8),
+                    _DropdownChip(
+                      icon: Icons.near_me_outlined,
+                      label: _position == null
+                          ? context.tr('donor.nearMe')
+                          : context.tr('donor.withinKm', {'km': _km.round()}),
+                      active: _position != null,
+                      onTap: _nearMe,
+                    ),
+                  ],
                 ),
-              ],
-              const Gap(8),
-              FilterChip(
-                label: Text(context.tr('donor.availableNow')),
-                selected: _availableOnly,
-                onSelected: (v) => _apply(() => _availableOnly = v),
-              ),
-              const Gap(8),
-              _DropdownChip(
-                icon: Icons.near_me_outlined,
-                label: _position == null
-                    ? context.tr('donor.nearMe')
-                    : context.tr('donor.withinKm', {'km': _km.round()}),
-                active: _position != null,
-                onTap: _nearMe,
               ),
               if (_position != null)
                 IconButton(
-                  tooltip: context.tr('common.clear'),
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                  onPressed: () => _apply(() => _position = null),
+                  tooltip: context.tr('donor.clearLocation'),
+                  icon: const Icon(Icons.location_off_outlined),
+                  onPressed: () => _apply(() {
+                    _position = null;
+                    _showMap = false;
+                  }),
                 ),
             ],
           ),
         ),
-        Expanded(
-          child: PagedList(
-            key: ValueKey(_version),
-            fetch: (page) async => Map.from(
-              await Api.instance.get(
-                '/search/donors',
-                query: {
-                  'page': page,
-                  'bloodGroup': _group,
-                  'district': _district,
-                  'area': _area,
-                  'available': _availableOnly ? 1 : null,
-                  if (_position != null) ...{'lat': _position!.latitude, 'lng': _position!.longitude, 'maxKm': _km},
-                },
-              ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: _toggleMap,
+              icon: Icon(_showMap ? Icons.view_list_rounded : Icons.map_outlined),
+              label: Text(context.tr(_showMap ? 'donor.listView' : 'donor.mapView')),
             ),
-            itemBuilder: (_, d) => DonorTile(d),
-            emptyIcon: Icons.person_search_outlined,
-            emptyTitle: context.tr('donor.empty'),
-            emptyMessage: context.tr('donor.emptyHint'),
           ),
+        ),
+        Expanded(
+          child: _showMap
+              ? DonorMapView(
+                  key: ValueKey('map-$_version'),
+                  position: _position!,
+                  bloodGroup: _group,
+                  district: _district,
+                  area: _area,
+                  availableOnly: _availableOnly,
+                  maxKm: _km,
+                )
+              : PagedList(
+                  key: ValueKey(_version),
+                  fetch: (page) async => Map.from(
+                    await Api.instance.get(
+                      '/search/donors',
+                      query: {
+                        'page': page,
+                        'bloodGroup': _group,
+                        'district': _district,
+                        'area': _area,
+                        'available': _availableOnly ? 1 : null,
+                        if (_position != null) ...{
+                          'lat': _position!.latitude,
+                          'lng': _position!.longitude,
+                          'maxKm': _km,
+                        },
+                      },
+                    ),
+                  ),
+                  itemBuilder: (_, d) => DonorTile(d),
+                  emptyIcon: Icons.person_search_outlined,
+                  emptyTitle: context.tr('donor.empty'),
+                  emptyMessage: context.tr('donor.emptyHint'),
+                ),
         ),
       ],
     );
   }
+}
+
+class DonorMapView extends StatefulWidget {
+  final Position position;
+  final String bloodGroup;
+  final String district;
+  final String area;
+  final bool availableOnly;
+  final double maxKm;
+
+  const DonorMapView({
+    super.key,
+    required this.position,
+    required this.bloodGroup,
+    required this.district,
+    required this.area,
+    required this.availableOnly,
+    required this.maxKm,
+  });
+
+  @override
+  State<DonorMapView> createState() => _DonorMapViewState();
+}
+
+class _DonorMapViewState extends State<DonorMapView> {
+  late Future<dynamic> _donors;
+
+  @override
+  void initState() {
+    super.initState();
+    _donors = _loadDonors();
+  }
+
+  Future<dynamic> _loadDonors() => Api.instance.get(
+    '/search/donors/map',
+    query: {
+      'lat': widget.position.latitude,
+      'lng': widget.position.longitude,
+      'maxKm': widget.maxKm,
+      'bloodGroup': widget.bloodGroup,
+      'district': widget.district,
+      'area': widget.area,
+      'available': widget.availableOnly ? 1 : null,
+    },
+  );
+
+  @override
+  void didUpdateWidget(covariant DonorMapView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position.latitude != widget.position.latitude ||
+        oldWidget.position.longitude != widget.position.longitude ||
+        oldWidget.bloodGroup != widget.bloodGroup ||
+        oldWidget.district != widget.district ||
+        oldWidget.area != widget.area ||
+        oldWidget.availableOnly != widget.availableOnly ||
+        oldWidget.maxKm != widget.maxKm) {
+      _donors = _loadDonors();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<dynamic>(
+    future: _donors,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) return const StateView.loading();
+      if (snapshot.hasError) {
+        return StateView(
+          icon: Icons.map_outlined,
+          title: context.tr('error.loadFailed'),
+          message: errorText(context, snapshot.error!),
+          actionLabel: context.tr('common.retry'),
+          onAction: () => setState(() => _donors = _loadDonors()),
+        );
+      }
+
+      final response = Map<String, dynamic>.from(snapshot.data as Map);
+      final donors = List<Map<String, dynamic>>.from(
+        (response['data'] as List).map((donor) => Map<String, dynamic>.from(donor as Map)),
+      );
+      return Stack(
+        children: [
+          FlutterMap(
+            key: ValueKey('${widget.position.latitude},${widget.position.longitude}'),
+            options: MapOptions(
+              initialCenter: LatLng(widget.position.latitude, widget.position.longitude),
+              initialZoom: 11,
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.bdc.blood_donor_connect',
+              ),
+              MarkerLayer(
+                markers: [
+                  for (final donor in donors)
+                    if (donor['approx_latitude'] != null && donor['approx_longitude'] != null)
+                      Marker(
+                        point: LatLng(
+                          (donor['approx_latitude'] as num).toDouble(),
+                          (donor['approx_longitude'] as num).toDouble(),
+                        ),
+                        width: 68,
+                        height: 44,
+                        child: GestureDetector(
+                          onTap: () => showModalBottomSheet<void>(
+                            context: context,
+                            builder: (_) => SafeArea(
+                              child: Padding(padding: const EdgeInsets.all(12), child: DonorTile(donor)),
+                            ),
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: context.colors.primary,
+                              borderRadius: BorderRadius.circular(20),
+                              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                            ),
+                            child: Center(
+                              child: Text(
+                                '${donor['blood_group']}',
+                                style: TextStyle(color: context.colors.onPrimary, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                ],
+              ),
+              RichAttributionWidget(
+                attributions: [
+                  TextSourceAttribution(
+                    '© OpenStreetMap contributors',
+                    onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (donors.isEmpty)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 16,
+              child: Material(
+                elevation: 3,
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(context.tr('donor.emptyHint'), textAlign: TextAlign.center),
+                ),
+              ),
+            ),
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 12,
+            child: IgnorePointer(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: context.colors.surface.withValues(alpha: .92),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Text(context.tr('donor.approximateLocations'), style: context.text.bodySmall),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _DropdownChip extends StatelessWidget {
@@ -225,7 +452,7 @@ class DonorTile extends StatelessWidget {
         context.districtLabel(d['district']),
         if (d['area'] != null && '${d['area']}'.isNotEmpty) context.areaLabel(d['district'], d['area']),
       ].join(', '),
-      if (d['distance_km'] != null) context.tr('donor.km', {'km': d['distance_km']}),
+      if (d['distance_km'] != null) context.tr('donor.kmApprox', {'km': d['distance_km']}),
       if (d['rating'] != null) '★ ${context.digits(d['rating'])}',
     ];
     return SurfaceCard(
@@ -564,6 +791,15 @@ class _DonorFormState extends State<_DonorForm> {
                     ],
                   ),
                 ),
+                if (_lat != null || _lng != null)
+                  IconButton(
+                    tooltip: context.tr('donor.clearLocation'),
+                    icon: const Icon(Icons.location_off_outlined),
+                    onPressed: () => setState(() {
+                      _lat = null;
+                      _lng = null;
+                    }),
+                  ),
               ],
             ),
           ),

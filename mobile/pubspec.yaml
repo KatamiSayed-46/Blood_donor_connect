@@ -46,7 +46,10 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_local_notifications: ^20.1.0
-
+  flutter_map: ^8.3.2
+  latlong2: ^0.10.1
+  printing: 5.14.2
+  file_picker: ^13.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

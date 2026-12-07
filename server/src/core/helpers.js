@@ -25,9 +25,12 @@ function haversineKm(lat1, lon1, lat2, lon2) {
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-// SQL expression for km distance from (lat,lng) to alias columns
-const distanceSql = (alias = 'd') =>
-  `(6371 * ACOS(LEAST(1, COS(RADIANS(?)) * COS(RADIANS(${alias}.latitude)) * COS(RADIANS(${alias}.longitude) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS(${alias}.latitude)))))`;
+// SQL expression for km distance from (lat,lng) to alias columns.
+const distanceSql = (alias = 'd', precision = null) => {
+  const lat = precision == null ? `${alias}.latitude` : `ROUND(${alias}.latitude,${precision})`;
+  const lng = precision == null ? `${alias}.longitude` : `ROUND(${alias}.longitude,${precision})`;
+  return `(6371 * ACOS(LEAST(1, COS(RADIANS(?)) * COS(RADIANS(${lat})) * COS(RADIANS(${lng}) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS(${lat})))))`;
+};
 
 // Platform reliability metric (NOT a medical suitability score)
 async function reliability(donorId) {

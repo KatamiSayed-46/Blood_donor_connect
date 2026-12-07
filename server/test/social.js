@@ -1,4 +1,4 @@
-const base = 'http://localhost:4000/api';
+const base = process.env.API || 'http://localhost:4000/api';
 const call = async (m, p, b, t) => {
   const r = await fetch(base + p, {
     method: m,

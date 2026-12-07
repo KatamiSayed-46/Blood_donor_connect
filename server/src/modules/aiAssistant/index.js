@@ -1,8 +1,25 @@
 const express = require('express');
-const { Anthropic } = require('@anthropic-ai/sdk');
+const { GoogleGenAI } = require('@google/genai');
 const { requireAuth } = require('../../core/auth');
+const db = require('../../core/db');
 
 const router = express.Router();
+
+const AI_MAX_MESSAGE_CHARS = 2000;
+const AI_MAX_REQUESTS_PER_MINUTE = 20;
+const aiUsage = new Map();
+
+function consumeAiQuota(userId) {
+  const now = Date.now();
+  const current = aiUsage.get(userId);
+  if (!current || now - current.startedAt >= 60_000) {
+    aiUsage.set(userId, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (current.count >= AI_MAX_REQUESTS_PER_MINUTE) return false;
+  current.count++;
+  return true;
+}
 
 // ---- Language detection ------------------------------------------------------------
 // Bangla script -> Bangla. Bangla written in English letters ("Banglish") or a mix -> Bangla.
@@ -32,6 +49,93 @@ function detectLanguage(text) {
   const english = words.filter((w) => ENGLISH.has(w) && !BANGLISH.has(w)).length;
   if (bangla >= 2 || (bangla >= 1 && bangla >= english)) return 'bn';
   return 'en';
+}
+
+const BANGLA_DISTRICT_ALIASES = new Map([
+  ['ঢাকা', 'Dhaka'],
+  ['ঢাকায়', 'Dhaka'],
+  ['ঢাকাতে', 'Dhaka'],
+  ['চট্টগ্রাম', 'Chattogram'],
+  ['চট্টগ্রামে', 'Chattogram'],
+  ['চাটগাঁ', 'Chattogram'],
+  ['সিলেট', 'Sylhet'],
+  ['সিলেটে', 'Sylhet'],
+  ['রাজশাহী', 'Rajshahi'],
+  ['খুলনা', 'Khulna'],
+  ['বরিশাল', 'Barishal'],
+  ['ময়মনসিংহ', 'Mymensingh'],
+  ['রংপুর', 'Rangpur'],
+  ['কুমিল্লা', 'Cumilla'],
+  ['গাজীপুর', 'Gazipur'],
+  ['নারায়ণগঞ্জ', 'Narayanganj'],
+  ['কক্সবাজার', "Cox's Bazar"],
+  ['যশোর', 'Jashore'],
+]);
+const LEGACY_DISTRICT_ALIASES = new Map([
+  ['Chittagong', 'Chattogram'],
+  ['Barisal', 'Barishal'],
+  ['Comilla', 'Cumilla'],
+  ['Jessore', 'Jashore'],
+  ['Bogra', 'Bogura'],
+  ['Jhalakati', 'Jhalokati'],
+  ['Jhalakathi', 'Jhalokati'],
+]);
+
+function extractBloodGroup(text) {
+  const match = text.match(/(?:^|[^\p{L}\p{N}])(AB|A|B|O)\s*([+-]|positive|negative|pos|neg)(?=$|[^\p{L}\p{N}])/iu);
+  if (!match) return null;
+  const sign = /^[+-]$/.test(match[2]) ? match[2] : /^(?:positive|pos)$/i.test(match[2]) ? '+' : '-';
+  return `${match[1].toUpperCase()}${sign}`;
+}
+
+function isDonorSearch(text) {
+  return /(?:\b(?:need|find|search|looking for|donor|donors|blood|lagbe|dorkar|khuj|chai|rokto|roktodan)\b|রক্ত|ডোনার|লাগবে|দরকার|খুঁজ|চাই)/iu.test(
+    text
+  );
+}
+
+function extractDistrict(text, districts) {
+  const lower = text.toLocaleLowerCase();
+  const match = districts
+    .map((district) => String(district))
+    .sort((a, b) => b.length - a.length)
+    .find((district) => lower.includes(district.toLocaleLowerCase()));
+  if (match) return match;
+
+  for (const [alias, district] of LEGACY_DISTRICT_ALIASES) {
+    if (lower.includes(alias.toLocaleLowerCase())) return district;
+  }
+  for (const [alias, district] of BANGLA_DISTRICT_ALIASES) {
+    if (text.includes(alias)) return district;
+  }
+  return null;
+}
+
+async function findDonorsForMessage(text) {
+  if (!isDonorSearch(text)) return null;
+  const bloodGroup = extractBloodGroup(text);
+  if (!bloodGroup) return null;
+  const [districtRows] = await db.query('SELECT DISTINCT district FROM donor_profiles WHERE district IS NOT NULL');
+  const district = extractDistrict(
+    text,
+    districtRows.map((row) => row.district)
+  );
+  const where = ['d.blood_group=?', 'd.is_available=1', 'u.is_suspended=0'];
+  const params = [bloodGroup];
+  if (district) {
+    where.push('d.district=?');
+    params.push(district);
+  }
+  const [rows] = await db.query(
+    `SELECT d.donor_id,d.blood_group,d.district,d.area,d.is_available,u.name,
+            (SELECT ROUND(AVG(stars),1) FROM ratings WHERE target_type='donor' AND target_id=u.user_id) AS rating
+       FROM donor_profiles d JOIN users u ON u.user_id=d.user_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY rating IS NULL, rating DESC, u.name
+      LIMIT 10`,
+    params
+  );
+  return { bloodGroup, district, donors: rows };
 }
 
 // ---- Offline answers (used when no API key is set, or the API fails) ------------------
@@ -218,11 +322,82 @@ function offlineReply(text, lang) {
   return (topic || FALLBACK)[lang];
 }
 
-// ---- Claude (optional) -----------------------------------------------------------------
-// Set LLM_API_KEY (or ANTHROPIC_API_KEY) to use Claude; LLM_MODEL overrides the model.
-const apiKey = process.env.LLM_API_KEY || process.env.ANTHROPIC_API_KEY;
-const client = apiKey ? new Anthropic({ apiKey }) : null;
-const MODEL = process.env.LLM_MODEL || 'claude-opus-5-5';
+const MAX_FOLLOW_UP_SUGGESTIONS = 4;
+
+function normalizeQuestion(text) {
+  return String(text || '')
+    .toLocaleLowerCase()
+    .replace(/[؟?!。、,.;:]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeSuggestions(value, messages = []) {
+  const asked = new Set(
+    messages.filter((message) => message.role === 'user').map((message) => normalizeQuestion(message.content))
+  );
+  const seen = new Set();
+  return (Array.isArray(value) ? value : [])
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length >= 8 && item.length <= 180)
+    .filter((item) => {
+      const normalized = normalizeQuestion(item);
+      if (!normalized || asked.has(normalized) || seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    })
+    .slice(0, MAX_FOLLOW_UP_SUGGESTIONS);
+}
+
+function suggestionLanguage(text) {
+  if (/[ঀ-৿]/.test(text)) return 'bn';
+  return detectLanguage(text) === 'bn' ? 'banglish' : 'en';
+}
+
+function fallbackSuggestions({ last, reply, messages = [] }) {
+  const language = suggestionLanguage(last);
+  const userTopic = String(last || '').toLocaleLowerCase();
+  const isDonor = /register|registration|profile|available|ডোনার|নিবন্ধ|প্রোফাইল|উপলভ্য|donor|roktodan|rokto|দাতা/.test(userTopic);
+  const isRequest = /request|রক্তের অনুরোধ|অনুরোধ|hospital|হাসপাতাল|urgent|জরুরি|blood need|প্রয়োজন/.test(userTopic);
+  const isVerification = /verif|otp|যাচাই|ভেরিফ|phone|email|ফোন|ইমেইল/.test(userTopic);
+  const isHistory = /history|donation|record|ইতিহাস|রক্তদান|রেকর্ড/.test(userTopic);
+  const candidates = {
+    en: isRequest
+      ? ['How do I create a blood request?', 'How can I check a request’s status?', 'How does the emergency donor chain work?', 'How can I find matching donors?']
+      : isVerification
+        ? ['How do I verify my email or phone?', 'What should I do if my OTP expires?', 'How can I update my donor profile?', 'Where can I view my donation history?']
+        : isHistory
+          ? ['Where can I view my donation history?', 'How do I record a donation?', 'How can I update my donor availability?', 'How can I find a donor?']
+          : isDonor
+            ? ['What information is required for donor registration?', 'How can I update my donor profile?', 'How can I make myself available for donation?', 'Where can I view my donation history?']
+            : ['How can I find a donor?', 'How do I create a blood request?', 'How can I update my donor profile?', 'How does the emergency donor chain work?'],
+    bn: isRequest
+      ? ['রক্তের অনুরোধ কীভাবে তৈরি করব?', 'অনুরোধের অবস্থা কোথায় দেখব?', 'ইমার্জেন্সি ডোনার চেইন কীভাবে কাজ করে?', 'মিল থাকা ডোনার কীভাবে খুঁজব?']
+      : isVerification
+        ? ['ইমেইল বা ফোন কীভাবে যাচাই করব?', 'OTP-এর সময় শেষ হলে কী করব?', 'ডোনার প্রোফাইল কীভাবে আপডেট করব?', 'রক্তদানের ইতিহাস কোথায় দেখব?']
+        : isHistory
+          ? ['রক্তদানের ইতিহাস কোথায় দেখব?', 'রক্তদান কীভাবে রেকর্ড করব?', 'ডোনারের উপলভ্যতা কীভাবে আপডেট করব?', 'ডোনার কীভাবে খুঁজব?']
+          : isDonor
+            ? ['ডোনার নিবন্ধনের জন্য কী তথ্য লাগবে?', 'ডোনার প্রোফাইল কীভাবে আপডেট করব?', 'রক্তদানের জন্য নিজেকে কীভাবে উপলভ্য করব?', 'রক্তদানের ইতিহাস কোথায় দেখব?']
+            : ['ডোনার কীভাবে খুঁজব?', 'রক্তের অনুরোধ কীভাবে তৈরি করব?', 'ডোনার প্রোফাইল কীভাবে আপডেট করব?', 'ইমার্জেন্সি ডোনার চেইন কীভাবে কাজ করে?'],
+    banglish: isRequest
+      ? ['Blood request kivabe create korbo?', 'Request er status kivabe dekhbo?', 'Emergency donor chain kivabe kaj kore?', 'Matching donor kivabe khujbo?']
+      : isVerification
+        ? ['Email ba phone kivabe verify korbo?', 'OTP expire hole ki korbo?', 'Donor profile kivabe update korbo?', 'Donation history kothay dekhbo?']
+        : isHistory
+          ? ['Donation history kothay dekhbo?', 'Donation kivabe record korbo?', 'Donor availability kivabe update korbo?', 'Donor kivabe khujbo?']
+          : isDonor
+            ? ['Donor registration er jonno ki information lagbe?', 'Donor profile kivabe update korbo?', 'Donation er jonno available kivabe korbo?', 'Donation history kothay dekhbo?']
+            : ['Donor kivabe khujbo?', 'Blood request kivabe create korbo?', 'Donor profile kivabe update korbo?', 'Emergency donor chain kivabe kaj kore?'],
+  }[language];
+  return normalizeSuggestions(candidates, messages);
+}
+
+// ---- Gemini (optional) ------------------------------------------------------------------
+// Set GEMINI_API_KEY in the backend environment. The key is never sent to Flutter.
+const geminiApiKey = String(process.env.GEMINI_API_KEY || '').trim();
+const gemini = geminiApiKey ? new GoogleGenAI({ apiKey: geminiApiKey }) : null;
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const SYSTEM = `You are the assistant inside "Blood Donor Connect", an app in Bangladesh that connects voluntary blood donors with people who need blood.
 
@@ -234,83 +409,168 @@ Language: reply in the language of the user's latest message. If it is in Bangla
 
 Style: friendly and practical, under 120 words, plain text without Markdown headings.`;
 
-async function askClaude(messages, lang) {
-  const response = await client.beta.messages.create({
+function geminiContents(messages) {
+  return messages.map((message) => ({
+    role: message.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: message.content }],
+  }));
+}
+
+function responseText(response) {
+  return String(response?.text || '').trim() || null;
+}
+
+async function askGemini(messages, lang) {
+  const response = await gemini.models.generateContent({
     model: MODEL,
-    max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: 'low' }, // short chat answers
-    system: SYSTEM,
-    messages: [
-      ...messages,
-      { role: 'system', content: `Reply in ${lang === 'bn' ? 'Bangla (Bangla script)' : 'English'}.` },
-    ],
+    contents: geminiContents(messages),
+    config: {
+      systemInstruction: `${SYSTEM}\n\nReply in ${lang === 'bn' ? 'Bangla (Bangla script)' : 'English'}.`,
+      temperature: 0.35,
+      maxOutputTokens: 700,
+    },
   });
-  if (response.stop_reason === 'refusal') return null;
-  const text = response.content
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim();
-  return text || null;
+  return responseText(response);
+}
+
+async function askGeminiSuggestions(messages, latestReply, latestUserMessage) {
+  const response = await gemini.models.generateContent({
+    model: MODEL,
+    contents: [{
+      role: 'user',
+      parts: [{
+        text: JSON.stringify({
+          latestUserMessage,
+          latestAssistantResponse: latestReply,
+          recentConversation: messages.slice(-8),
+        }),
+      }],
+    }],
+    config: {
+      systemInstruction: 'You generate exactly 3 or 4 short follow-up questions for Blood Donor Connect. Use the latest user message, latest assistant answer and recent conversation. Only suggest real app capabilities: donor registration/profile/availability, donor search, blood requests and status, emergency donor chain, email/phone verification, donation history, Learn content, community, or contacting a donor. Do not invent features. Do not repeat any user question. Use the same language as the latest user message: English, Bangla script, or Banglish (Bangla written with English letters). Return a JSON array of question strings only.',
+      responseMimeType: 'application/json',
+      temperature: 0.25,
+      maxOutputTokens: 300,
+    },
+  });
+  const text = responseText(response) || '';
+  const json = text.match(/\[[\s\S]*\]/)?.[0];
+  if (!json) return [];
+  try {
+    return normalizeSuggestions(JSON.parse(json), messages);
+  } catch (_) {
+    return [];
+  }
 }
 
 router.post('/chat', requireAuth, async (req, res) => {
+  if (!consumeAiQuota(req.user.id)) {
+    return res.status(429).json({ error: 'AI usage limit reached. Try again in a minute.', code: 'AI_RATE_LIMITED' });
+  }
   const history = Array.isArray(req.body.messages)
     ? req.body.messages.slice(-10)
     : [{ role: 'user', content: String(req.body.message || '') }];
   const messages = history
     .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').trim() }))
-    .filter((m) => m.content);
+    .filter((m) => m.content)
+    .map((m) => ({ ...m, content: m.content.slice(0, AI_MAX_MESSAGE_CHARS) }));
   while (messages.length && messages[0].role !== 'user') messages.shift();
   const last = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   if (!last) return res.status(400).json({ error: 'Message required' });
 
   const lang = detectLanguage(last);
-  if (client) {
+  const search = await findDonorsForMessage(last);
+  if (search) {
+    const location = search.district ? ` in ${search.district}` : '';
+    const reply =
+      lang === 'bn'
+        ? search.donors.length
+          ? `${search.bloodGroup} গ্রুপের${search.district ? ` ${search.district} এলাকায়` : ''} ${search.donors.length} জন উপলভ্য ডোনার পাওয়া গেছে। তালিকাটি অ্যাপের বর্তমান ডেটা থেকে নেওয়া।`
+          : `${search.bloodGroup} গ্রুপের${search.district ? ` ${search.district} এলাকায়` : ''} কোনো উপলভ্য ডোনার পাওয়া যায়নি। অন্য জেলা বা পরে আবার চেষ্টা করুন।`
+        : search.donors.length
+          ? `I found ${search.donors.length} available ${search.bloodGroup} donor${search.donors.length === 1 ? '' : 's'}${location}. These results come from the current donor records in the app.`
+          : `I couldn't find an available ${search.bloodGroup} donor${location}. Try another district or check again later.`;
+    return res.json({
+      reply,
+      suggestions: fallbackSuggestions({ last, reply, messages }),
+      lang,
+      source: 'database',
+      donors: search.donors,
+      blood_group: search.bloodGroup,
+      district: search.district,
+    });
+  }
+
+  if (gemini) {
     try {
-      const reply = await askClaude(messages, lang);
-      if (reply) return res.json({ reply, lang, source: 'llm' });
+      const reply = await askGemini(messages, lang);
+      if (reply) {
+        let suggestions = fallbackSuggestions({ last, reply, messages });
+        try {
+          const generated = await askGeminiSuggestions(messages, reply, last);
+          if (generated.length >= 3) suggestions = generated;
+        } catch (e) {
+          console.warn('Follow-up suggestion API failed, using contextual fallback:', e.message);
+        }
+        return res.json({ reply, suggestions, lang, source: 'gemini' });
+      }
     } catch (e) {
-      console.warn('Assistant API failed, using offline answers:', e.message);
+      console.warn('Gemini API failed, using offline answers:', e.message);
     }
   }
-  res.json({ reply: offlineReply(last, lang), lang, source: 'offline' });
+  const reply = offlineReply(last, lang);
+  res.json({
+    reply,
+    suggestions: fallbackSuggestions({ last, reply, messages }),
+    lang,
+    source: 'offline',
+    warning: gemini ? 'Gemini is temporarily unavailable; this is offline guidance.' : 'Gemini API key is not configured; this is offline guidance.',
+  });
 });
 
 // Short awareness post for the community feed
 router.post('/awareness-post', requireAuth, async (req, res) => {
-  const topic = String(req.body.topic || '').trim();
+  if (!consumeAiQuota(req.user.id)) {
+    return res.status(429).json({ error: 'AI usage limit reached. Try again in a minute.', code: 'AI_RATE_LIMITED' });
+  }
+  const topic = String(req.body.topic || '').trim().slice(0, AI_MAX_MESSAGE_CHARS);
   const lang = topic ? detectLanguage(topic) : req.body.lang === 'bn' ? 'bn' : 'en';
   const offline = {
     bn: 'একবারের রক্তদানে তিনজন পর্যন্ত মানুষের জীবন বাঁচতে পারে। আপনার ছোট্ট একটি উদ্যোগ কারও জন্য নতুন জীবনের সুযোগ হয়ে উঠতে পারে। আজই ডোনার হিসেবে নিবন্ধন করুন। #রক্তদান',
     en: 'One donation can help save up to three lives. A small act of kindness from you can give someone a second chance. Register as a donor today. #DonateBlood',
   }[lang];
-  if (!client) return res.json({ text: offline, source: 'offline' });
+  if (!gemini) return res.json({ text: offline, source: 'offline', warning: 'Gemini API key is not configured; this is offline guidance.' });
   try {
-    const response = await client.beta.messages.create({
+    const response = await gemini.models.generateContent({
       model: MODEL,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low' },
-      system: `Write one short, warm social-media post (max 60 words) encouraging voluntary blood donation in Bangladesh. No medical claims or advice. Write it in ${lang === 'bn' ? 'correct, natural Bangla (Bangla script)' : 'English'}. Reply with the post text only.`,
-      messages: [{ role: 'user', content: topic || 'Why donating blood matters' }],
+      contents: [{ role: 'user', parts: [{ text: topic || 'Why donating blood matters' }] }],
+      config: {
+        systemInstruction: `Write one short, warm social-media post (max 60 words) encouraging voluntary blood donation in Bangladesh. No medical claims or advice. Write it in ${lang === 'bn' ? 'correct, natural Bangla (Bangla script)' : 'English'}. Reply with the post text only.`,
+        temperature: 0.5,
+        maxOutputTokens: 160,
+      },
     });
-    const text =
-      response.stop_reason === 'refusal'
-        ? ''
-        : response.content
-            .filter((b) => b.type === 'text')
-            .map((b) => b.text)
-            .join('')
-            .trim();
-    res.json({ text: text || offline, source: text ? 'llm' : 'offline' });
+    const text = responseText(response) || '';
+    res.json({
+      text: text || offline,
+      source: text ? 'gemini' : 'offline',
+      ...(text ? {} : { warning: 'LLM returned no content; this is offline guidance.' }),
+    });
   } catch (e) {
-    console.warn('Awareness post API failed:', e.message);
-    res.json({ text: offline, source: 'offline' });
+    console.warn('Gemini awareness API failed:', e.message);
+    res.json({ text: offline, source: 'offline', warning: 'LLM unavailable; this is offline guidance.' });
   }
 });
 
-module.exports = { flag: 'aiAssistant', path: 'ai', router, detectLanguage, offlineReply };
+module.exports = {
+  flag: 'aiAssistant',
+  path: 'ai',
+  router,
+  detectLanguage,
+  offlineReply,
+  fallbackSuggestions,
+  normalizeSuggestions,
+  extractBloodGroup,
+  extractDistrict,
+  findDonorsForMessage,
+};

@@ -106,6 +106,44 @@ const register = (n, phoneTail) =>
     },
     b.token
   );
+  await call(
+    'POST',
+    '/donors/me/donations',
+    { donated_on: '2026-03-10', hospital: 'QA Donation Hospital', request_id: req.request_id },
+    donor.token
+  );
+  const donationHistory = await call('GET', '/donors/me/donations', null, donor.token);
+  const savedDonation = donationHistory.find((d) => d.hospital === 'QA Donation Hospital');
+  ok(
+    'donation history is scoped to the logged-in donor and includes linked request details',
+    !!savedDonation &&
+      savedDonation.donor_name &&
+      savedDonation.blood_group &&
+      savedDonation.recipient_name === 'N' &&
+      savedDonation.requested_blood_group === 'O+' &&
+      savedDonation.request_hospital === 'Notify Test Hospital'
+  );
+  const otherDonations = await call('GET', '/donors/me/donations', null, b.token);
+  ok('another user cannot see the donor history', !otherDonations.some((d) => d.hospital === 'QA Donation Hospital'));
+  const personalPdf = await fetch(`${base}/donors/me/donations/pdf`, {
+    headers: { Authorization: `Bearer ${donor.token}` },
+  });
+  const personalPdfBytes = await personalPdf.arrayBuffer();
+  ok(
+    'personal PDF export is generated from the authenticated donor history',
+    personalPdf.status === 200 &&
+      personalPdf.headers.get('content-type')?.includes('application/pdf') &&
+      personalPdfBytes.byteLength > 100
+  );
+  const emptyHistoryPdf = await fetch(`${base}/donors/me/donations/pdf`, {
+    headers: { Authorization: `Bearer ${b.token}` },
+  });
+  ok(
+    'personal PDF export handles empty donation history',
+    emptyHistoryPdf.status === 200 &&
+      emptyHistoryPdf.headers.get('content-type')?.includes('application/pdf') &&
+      (await emptyHistoryPdf.arrayBuffer()).byteLength > 100
+  );
   await new Promise((r) => setTimeout(r, 500));
   const list = await call('GET', '/notifications?limit=5', null, donor.token);
   const n = list.data.find((x) => x.ref_id === req.request_id && x.type === 'new_request');
@@ -131,6 +169,87 @@ const register = (n, phoneTail) =>
   );
   ok('Banglish question gets a Bangla answer', bn.lang === 'bn' && /[ঀ-৿]/.test(bn.reply));
   ok('English question gets an English answer', en.lang === 'en' && !/[ঀ-৿]/.test(en.reply));
+  const donorSearch = await call(
+    'POST',
+    '/ai/chat',
+    { message: 'O+ donors Chattogram e dorkar' },
+    donor.token
+  );
+  ok(
+    'assistant returns actual donor records for natural-language search',
+    donorSearch.source === 'database' &&
+      donorSearch.blood_group === 'O+' &&
+      donorSearch.district === 'Chattogram' &&
+      donorSearch.donors.length > 0 &&
+      donorSearch.donors.every((d) => d.blood_group === 'O+' && !('phone' in d))
+  );
+  const banglaSearch = await call('POST', '/ai/chat', { message: 'চট্টগ্রামে O+ রক্ত দরকার' }, donor.token);
+  ok(
+    'assistant extracts Bangla location and blood group',
+    banglaSearch.source === 'database' && banglaSearch.district === 'Chattogram' && banglaSearch.lang === 'bn'
+  );
+
+  // ---- Approximate map locations and filtered admin reports ----
+  const map = await call(
+    'GET',
+    '/search/donors/map?lat=22.3569&lng=91.7832&maxKm=50',
+    null,
+    donor.token
+  );
+  ok(
+    'map search returns approximate coordinates but never exact donor coordinates',
+    map.data.length > 0 &&
+      map.data.every(
+        (d) =>
+          Number.isFinite(d.approx_latitude) &&
+          Number.isFinite(d.approx_longitude) &&
+          !('latitude' in d) &&
+          !('longitude' in d)
+      )
+  );
+  await call('GET', '/search/donors/map?lat=91&lng=181', null, donor.token, 400);
+  const reportList = await call('GET', '/reports/', null, admin.token);
+  ok(
+    'report catalog includes request history and monthly/yearly donation reports',
+    ['requests', 'donations', 'donors-by-blood-group', 'donations-by-month', 'donations-by-year'].every((key) =>
+      reportList.some((report) => report.key === key)
+    )
+  );
+  const filtered = await call(
+    'GET',
+    '/reports/requests?from=2025-01-01&to=2028-12-31&bloodGroup=O%2B&status=OPEN',
+    null,
+    admin.token
+  );
+  ok(
+    'admin reports accept date, blood-group and status filters',
+    filtered.title === 'Blood Request History' && filtered.columns.includes('Blood group')
+  );
+  const reportFilter = new URLSearchParams({
+    from: '2025-01-01',
+    to: '2028-12-31',
+    bloodGroup: 'O+',
+    status: 'OPEN',
+  });
+  const filteredPdf = await fetch(`${base}/reports/requests/pdf?${reportFilter}`, {
+    headers: { Authorization: `Bearer ${admin.token}` },
+  });
+  ok(
+    'filtered reports export as printable PDF',
+    filteredPdf.status === 200 &&
+      filteredPdf.headers.get('content-type')?.includes('application/pdf') &&
+      (await filteredPdf.arrayBuffer()).byteLength > 100
+  );
+  const filteredCsv = await fetch(`${base}/reports/requests/csv?${reportFilter}`, {
+    headers: { Authorization: `Bearer ${admin.token}` },
+  });
+  const csvText = await filteredCsv.text();
+  ok(
+    'filtered reports export as CSV',
+    filteredCsv.status === 200 && filteredCsv.headers.get('content-type')?.includes('text/csv') && csvText.includes('"Blood group"')
+  );
+  await call('GET', '/reports/requests?from=2028-12-31&to=2025-01-01', null, admin.token, 400);
+  await call('GET', '/reports/requests', null, donor.token, 403);
 
   // ---- Learn content ----
   const learn = await call('GET', '/awareness?limit=50');

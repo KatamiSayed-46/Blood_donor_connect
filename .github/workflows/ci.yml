@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: blood_donor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: blood_donor
+      JWT_SECRET: ci-only-secret
+      MOCK_DELIVERY: 'true'
+      CHAIN_WAIT_MS: 3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Blood Donar Connect/server/package-lock.json
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.35.7
+
+      - name: Analyze and test Flutter app
+        working-directory: Blood Donar Connect/mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build apk --debug
+
+      - name: Install backend dependencies
+        working-directory: Blood Donar Connect/server
+        run: npm ci
+
+      - name: Run backend unit tests
+        working-directory: Blood Donar Connect/server
+        run: npm test
+
+      - name: Migrate and seed CI database
+        working-directory: Blood Donar Connect/server
+        run: |
+          npm run migrate
+          node db/seed.js
+
+      - name: Run backend integration tests
+        working-directory: Blood Donar Connect/server
+        run: |
+          node src/index.js > /tmp/blood-donor-api.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4000/api/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:4000/api/health >/dev/null
+          npm run test:integration
+
+      - name: Build backend container
+        run: docker build -t blood-donor-connect-api "Blood Donar Connect/server"

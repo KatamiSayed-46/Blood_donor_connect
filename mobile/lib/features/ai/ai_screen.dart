@@ -3,6 +3,7 @@ import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../donors/donor_screens.dart';
 
 class AiScreen extends StatefulWidget {
   const AiScreen({super.key});
@@ -14,7 +15,8 @@ class AiScreen extends StatefulWidget {
 class _AiScreenState extends State<AiScreen> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
-  final _messages = <Map<String, String>>[];
+  final _messages = <Map<String, dynamic>>[];
+  List<String> _suggestions = const [];
   bool _busy = false;
 
   @override
@@ -39,25 +41,51 @@ class _AiScreenState extends State<AiScreen> {
     if (text.isEmpty || _busy) return;
     _text.clear();
     setState(() {
+      _suggestions = const [];
       _messages.add({'role': 'user', 'content': text});
       _busy = true;
     });
     _toBottom();
     try {
       final r = await Api.instance.post('/ai/chat', {'messages': _messages, 'lang': context.lang});
-      if (mounted) setState(() => _messages.add({'role': 'assistant', 'content': '${r['reply']}'}));
+      if (mounted) {
+        setState(() {
+          _messages.add({
+            'role': 'assistant',
+            'content': '${r['reply']}',
+            'source': r['source'],
+            if (r['donors'] is List) 'donors': r['donors'],
+          });
+          _suggestions = _readSuggestions(r['suggestions']);
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => _messages.add({'role': 'assistant', 'content': errorText(context, e)}));
+      if (mounted) {
+        setState(() {
+          _suggestions = const [];
+          _messages.add({'role': 'assistant', 'content': errorText(context, e)});
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
       _toBottom();
     }
   }
 
+  List<String> _readSuggestions(dynamic value) {
+    if (value is! List) return const [];
+    final seen = <String>{};
+    return value
+        .whereType<String>()
+        .map((question) => question.trim())
+        .where((question) => question.isNotEmpty && seen.add(question.toLowerCase()))
+        .take(4)
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final suggestions = [context.tr('ai.q1'), context.tr('ai.q2'), context.tr('ai.q3')];
     return Scaffold(
       appBar: AppBar(title: Text(context.tr('nav.assistant'))),
       body: Column(
@@ -69,7 +97,16 @@ class _AiScreenState extends State<AiScreen> {
               children: [
                 Notice(icon: Icons.auto_awesome_outlined, color: p.info, text: context.tr('ai.intro')),
                 const Gap(12),
-                for (final m in _messages) _AiBubble(m['content']!, mine: m['role'] == 'user'),
+                for (final m in _messages) ...[
+                  _AiBubble('${m['content'] ?? ''}', mine: m['role'] == 'user'),
+                  if (m['donors'] is List && (m['donors'] as List).isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4, bottom: 8),
+                      child: Column(
+                        children: [for (final donor in m['donors'] as List) DonorTile(Map.from(donor as Map))],
+                      ),
+                    ),
+                ],
                 if (_busy)
                   const Padding(
                     padding: EdgeInsets.all(12),
@@ -78,14 +115,18 @@ class _AiScreenState extends State<AiScreen> {
                       child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
                     ),
                   ),
-                if (_messages.isEmpty) ...[
-                  const Gap(8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [for (final q in suggestions) ActionChip(label: Text(q), onPressed: () => _send(q))],
+                if (!_busy && _suggestions.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final question in _suggestions)
+                          ActionChip(key: ValueKey(question), label: Text(question), onPressed: () => _send(question)),
+                      ],
+                    ),
                   ),
-                ],
               ],
             ),
           ),

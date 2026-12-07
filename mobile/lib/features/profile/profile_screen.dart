@@ -12,6 +12,8 @@ import '../ai/ai_screen.dart';
 import '../auth/auth_screens.dart';
 import '../awareness/awareness_screen.dart';
 import '../donors/donor_screens.dart';
+import '../donors/donation_history_screen.dart';
+import '../reports/report_pdf_preview_screen.dart';
 import '../ratings/rating_widget.dart';
 import 'edit_profile_screen.dart';
 import 'settings_screen.dart';
@@ -54,31 +56,195 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _reports() {
     final token = Api.instance.token;
+    var selected = reportKeys.first;
+    var bloodGroup = '';
+    var status = '';
+    DateTime? from;
+    DateTime? to;
     showModalBottomSheet(
       context: context,
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(context.tr('profile.reports'), style: context.text.titleLarge),
-            ),
-            for (final key in reportKeys)
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                leading: const Icon(Icons.picture_as_pdf_outlined),
-                title: Text(context.tr('report.$key')),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                onTap: () => launchUrl(
-                  Uri.parse('$apiBase/api/reports/$key/pdf?token=$token'),
-                  mode: LaunchMode.externalApplication,
+      isScrollControlled: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheetContext, refresh) {
+          const statusReports = {
+            'requests',
+            'requests-by-blood-group',
+            'requests-by-district',
+            'request-status',
+            'response-time',
+          };
+          final groupReports = reportKeys.where((key) => key != 'users').toSet();
+          const statuses = [
+            'OPEN',
+            'MATCHING',
+            'DONOR_ACCEPTED',
+            'DONOR_ON_WAY',
+            'DONATION_COMPLETED',
+            'REQUEST_COMPLETED',
+            'CANCELLED',
+          ];
+
+          Future<void> chooseDate(bool isFrom) async {
+            final today = DateTime.now();
+            final initial = isFrom ? from ?? to ?? today : to ?? from ?? today;
+            final picked = await showDatePicker(
+              context: sheetContext,
+              initialDate: initial,
+              firstDate: isFrom ? DateTime(2000) : from ?? DateTime(2000),
+              lastDate: isFrom ? to ?? today : today,
+            );
+            if (picked != null) {
+              refresh(() {
+                if (isFrom) {
+                  from = picked;
+                } else {
+                  to = picked;
+                }
+              });
+            }
+          }
+
+          Future<void> openReport(String format) async {
+            final genericError = context.tr('error.generic');
+            final reportTitle = context.tr('report.$selected');
+            final query = <String, String>{
+              if (from != null) 'from': toServerDay(from!),
+              if (to != null) 'to': toServerDay(to!),
+              if (bloodGroup.isNotEmpty) 'bloodGroup': bloodGroup,
+              if (status.isNotEmpty) 'status': status,
+            };
+            if (format == 'csv') {
+              final uri = Uri.parse(
+                '$apiBase/api/reports/$selected/csv',
+              ).replace(queryParameters: {...query, if (token != null) 'token': token});
+              if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && sheetContext.mounted) {
+                toast(sheetContext, genericError, error: true);
+              }
+              return;
+            }
+            try {
+              final bytes = await Api.instance.getBytes('/reports/$selected/$format', query: query);
+              if (!sheetContext.mounted) return;
+              Navigator.of(sheetContext).pop();
+              if (!mounted) return;
+              await push(
+                context,
+                ReportPdfPreviewScreen(bytes: bytes, title: reportTitle, filename: '${selected}_report.pdf'),
+              );
+            } catch (error) {
+              if (sheetContext.mounted) toast(sheetContext, errorText(sheetContext, error), error: true);
+            }
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(24, 16, 24, MediaQuery.viewInsetsOf(sheetContext).bottom + 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(context.tr('profile.reports'), style: context.text.titleLarge),
+                    const Gap(12),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(selected),
+                      initialValue: selected,
+                      isExpanded: true,
+                      decoration: InputDecoration(labelText: context.tr('report.filters')),
+                      items: [
+                        for (final key in reportKeys)
+                          DropdownMenuItem(value: key, child: Text(context.tr('report.$key'))),
+                      ],
+                      onChanged: (value) => refresh(() {
+                        if (value == null) return;
+                        selected = value;
+                        status = '';
+                        bloodGroup = '';
+                      }),
+                    ),
+                    const Gap(12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => chooseDate(true),
+                            icon: const Icon(Icons.calendar_today_outlined),
+                            label: Text(from == null ? context.tr('report.from') : fmtDate(context, from)),
+                          ),
+                        ),
+                        const Gap(8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => chooseDate(false),
+                            icon: const Icon(Icons.event_outlined),
+                            label: Text(to == null ? context.tr('report.to') : fmtDate(context, to)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (groupReports.contains(selected)) ...[
+                      const Gap(8),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(bloodGroup),
+                        initialValue: bloodGroup,
+                        isExpanded: true,
+                        decoration: InputDecoration(labelText: context.tr('report.bloodGroup')),
+                        items: [
+                          DropdownMenuItem(value: '', child: Text(context.tr('common.all'))),
+                          for (final group in bloodGroups) DropdownMenuItem(value: group, child: Text(group)),
+                        ],
+                        onChanged: (value) => refresh(() => bloodGroup = value ?? ''),
+                      ),
+                    ],
+                    if (statusReports.contains(selected)) ...[
+                      const Gap(8),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(status),
+                        initialValue: status,
+                        isExpanded: true,
+                        decoration: InputDecoration(labelText: context.tr('report.status')),
+                        items: [
+                          DropdownMenuItem(value: '', child: Text(context.tr('common.all'))),
+                          for (final value in statuses) DropdownMenuItem(value: value, child: Text(value)),
+                        ],
+                        onChanged: (value) => refresh(() => status = value ?? ''),
+                      ),
+                    ],
+                    const Gap(16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => openReport('csv'),
+                            icon: const Icon(Icons.table_view_outlined),
+                            label: Text(context.tr('report.exportCsv')),
+                          ),
+                        ),
+                        const Gap(8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () => openReport('pdf'),
+                            icon: const Icon(Icons.picture_as_pdf_outlined),
+                            label: Text(context.tr('report.exportPdf')),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Gap(8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => openReport('crystal-pdf'),
+                        icon: const Icon(Icons.auto_graph_outlined),
+                        label: Text(context.tr('report.exportCrystalPdf')),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            const Gap(8),
-          ],
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -335,6 +501,13 @@ class _DonorSummary extends StatelessWidget {
                 if (context.mounted) toast(context, context.tr('cycle.recorded'));
                 await reload();
               },
+            ),
+            const Gap(8),
+            AsyncButton(
+              outlined: true,
+              icon: Icons.history_rounded,
+              label: context.tr('cycle.history'),
+              onPressed: () async => push(context, const DonationHistoryScreen()),
             ),
           ],
         ),
